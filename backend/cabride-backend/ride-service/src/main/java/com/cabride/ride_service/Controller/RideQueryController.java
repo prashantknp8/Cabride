@@ -40,6 +40,28 @@ public class RideQueryController {
                 .stream().map(RideBooking::getRideId).distinct().map(access::ride)
                 .filter(r -> RideAccessService.ACTIVE.contains(r.getStatus())).toList();
     }
+    public record HistoryEntry(UUID id, UUID rideId, String status, RideType rideType,
+                               Double pickupLat, Double pickupLon, Double destinationLat, Double destinationLon,
+                               java.time.LocalDateTime createdAt, java.time.LocalDateTime updatedAt,
+                               java.math.BigDecimal finalFare) {}
+    @GetMapping("/api/rides/history")
+    @PreAuthorize("hasAnyRole('CUSTOMER','DRIVER')")
+    public List<HistoryEntry> history(Authentication auth, @RequestHeader("Authorization") String token) {
+        List<HistoryEntry> result;
+        if (access.isDriver(auth)) {
+            result = rides.findByDriverIdAndStatusIn(access.driverId(auth, token), List.of(RideStatus.COMPLETED, RideStatus.CANCELLED))
+                    .stream().map(r -> new HistoryEntry(r.getId(), r.getId(), r.getStatus().name(), r.getRideType(),
+                            r.getPickupLatitude(), r.getPickupLongitude(), r.getDestinationLatitude(), r.getDestinationLongitude(),
+                            r.getCreatedAt(), r.getUpdatedAt(), null)).toList();
+        } else {
+            result = bookings.findByPassengerIdAndStatusIn(UUID.fromString(auth.getName()), List.of(BookingStatus.COMPLETED, BookingStatus.CANCELLED))
+                    .stream().map(b -> new HistoryEntry(b.getId(), b.getRideId(), b.getStatus().name(), access.ride(b.getRideId()).getRideType(),
+                            b.getPickupLat(), b.getPickupLon(), b.getDropLat(), b.getDropLon(), b.getCreatedAt(), b.getUpdatedAt(),
+                            b.getStatus() == BookingStatus.COMPLETED ? b.getFare() : null)).toList();
+        }
+        return result.stream().sorted(Comparator.comparing(HistoryEntry::updatedAt,
+                Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(HistoryEntry::id)).toList();
+    }
     @GetMapping("/api/rides/{rideId}/stops")
     public List<RideStop> stops(@PathVariable UUID rideId, Authentication auth, @RequestHeader("Authorization") String token) {
         access.requireMember(rideId, auth, token);

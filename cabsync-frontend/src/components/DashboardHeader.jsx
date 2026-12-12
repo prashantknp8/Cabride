@@ -1,0 +1,5 @@
+import { LogOut, UserRound } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useNavigate } from 'react-router-dom';
+import Brand from './Brand';
+export default function DashboardHeader(){const {user,logout}=useAuth();const navigate=useNavigate();return <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-4 md:px-8"><Brand/><div className="flex min-w-0 items-center gap-3"><span className="hidden rounded-full bg-emerald-50 p-2 text-brand-dark sm:block"><UserRound size={20}/></span><div className="min-w-0"><p className="max-w-40 truncate text-sm font-semibold sm:max-w-64" title={user.sub}>{user.sub}</p><p className="text-xs text-slate-500">{user.role==='DRIVER'?'Driver':'Passenger'}</p></div><button type="button" onClick={()=>{logout();navigate('/login',{replace:true});}} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold hover:bg-slate-50"><LogOut size={17}/>Logout</button></div></header>}
