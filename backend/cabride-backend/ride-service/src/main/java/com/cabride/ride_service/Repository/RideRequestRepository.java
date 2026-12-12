@@ -22,6 +22,7 @@ public interface RideRequestRepository
             UUID id,
             UUID passengerId
     );
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RideRequest> findByIdAndStatus(
             UUID id,
             RideRequestStatus status

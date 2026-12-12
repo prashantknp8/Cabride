@@ -23,4 +23,5 @@ public interface RideRepository extends JpaRepository<Ride, UUID> {
         List<RideStatus> statuses,
         Integer availableSeats
         );
+    List<Ride> findByDriverIdAndStatusIn(UUID driverId, List<RideStatus> statuses);
 }

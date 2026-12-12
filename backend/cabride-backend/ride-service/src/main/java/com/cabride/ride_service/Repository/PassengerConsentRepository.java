@@ -29,4 +29,5 @@ public interface PassengerConsentRepository
             UUID proposalId,
             PassengerConsentStatus status
     );
+    List<PassengerConsent> findByPassengerIdAndStatus(UUID passengerId, PassengerConsentStatus status);
 }

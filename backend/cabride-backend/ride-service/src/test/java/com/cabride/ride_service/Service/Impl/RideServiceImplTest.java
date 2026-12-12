@@ -31,6 +31,8 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class RideServiceImplTest {
     @Mock
+    private com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
+    @Mock
     private RideRepository rideRepository;
     @Mock
     private DriverClient driverClient;
@@ -56,7 +58,7 @@ class RideServiceImplTest {
                 .status(RideStatus.ACCEPTED)
                 .build();
 
-        when(rideRepository.findById(rideId))
+        when(rideRepository.findByIdForUpdate(rideId))
                 .thenReturn(Optional.of(ride));
 
         // Arrange: Create valid pickup and drop stops
@@ -113,7 +115,7 @@ class RideServiceImplTest {
                 .status(RideStatus.ACCEPTED)
                 .build();
 
-        when(rideRepository.findById(rideId))
+        when(rideRepository.findByIdForUpdate(rideId))
                 .thenReturn(Optional.of(ride));
 
         assertThrows(InvalidRideStatusException.class,

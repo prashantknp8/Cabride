@@ -35,9 +35,9 @@ import static org.mockito.Mockito.*;
 class RouteChangeProposalServiceImplTest {
 
     @Mock private RideRepository rideRepository;
-    @Mock private RideBookingRepository bookingRepository ;
     @Mock private RideStopRepository rideStopRepository;
     @Mock private RideBookingRepository rideBookingRepository;
+    @Mock private RideRequestRepository rideRequestRepository;
     @Mock private RouteChangeProposalRepository proposalRepository;
     @Mock private RouteChangeProposalStopRepository proposalStopRepository;
     @Mock private PassengerConsentRepository consentRepository;
@@ -63,6 +63,7 @@ class RouteChangeProposalServiceImplTest {
         proposalId = UUID.randomUUID();
         rideId = UUID.randomUUID();
         passengerId = UUID.randomUUID();
+        bookingId = UUID.randomUUID();
 
         ride = mock(Ride.class);
         proposal = mock(RouteChangeProposal.class);
@@ -117,6 +118,7 @@ class RouteChangeProposalServiceImplTest {
 
     @Test
     void submitConsent_shouldRejectProposalWhenPassengerRejects() {
+        RideRequest request = stubPendingBookingRelease();
         when(consentRepository.findByProposalIdAndPassengerId(
                 proposalId, passengerId
         )).thenReturn(Optional.of(consent));
@@ -133,7 +135,12 @@ class RouteChangeProposalServiceImplTest {
         verify(proposalRepository).save(proposal);
 
         // A rejected proposal must never activate its route.
-        verify(rideRepository, never()).save(ride);
+        verify(rideRepository).save(ride);
+        verify(ride).setAvailableSeats(1);
+        verify(booking).setStatus(BookingStatus.REJECTED);
+        verify(rideBookingRepository).save(booking);
+        verify(request).setStatus(RideRequestStatus.REJECTED);
+        verify(rideRequestRepository).save(request);
     }
 
     @Test
@@ -172,6 +179,7 @@ class RouteChangeProposalServiceImplTest {
 
     @Test
     void submitConsent_shouldExpireProposalWhenDeadlineHasPassed() {
+        RideRequest request = stubPendingBookingRelease();
         when(proposal.getExpiresAt())
                 .thenReturn(LocalDateTime.now().minusMinutes(1));
 
@@ -181,11 +189,17 @@ class RouteChangeProposalServiceImplTest {
         verify(proposalRepository).save(proposal);
 
         verify(consentRepository, never()).save(any());
-        verify(rideRepository, never()).save(ride);
+        verify(rideRepository).save(ride);
+        verify(ride).setAvailableSeats(1);
+        verify(booking).setStatus(BookingStatus.REJECTED);
+        verify(rideBookingRepository).save(booking);
+        verify(request).setStatus(RideRequestStatus.EXPIRED);
+        verify(rideRequestRepository).save(request);
     }
 
     @Test
     void submitConsent_shouldSupersedeProposalWhenRouteVersionChanged() {
+        RideRequest request = stubPendingBookingRelease();
         when(ride.getRouteVersion()).thenReturn(2L);
 
         proposalService.submitConsent(proposalId, passengerId, true);
@@ -194,9 +208,28 @@ class RouteChangeProposalServiceImplTest {
         verify(proposalRepository).save(proposal);
 
         verify(consentRepository, never()).save(any());
-        verify(rideRepository, never()).save(ride);
+        verify(rideRepository).save(ride);
+        verify(ride).setAvailableSeats(1);
+        verify(booking).setStatus(BookingStatus.REJECTED);
+        verify(rideBookingRepository).save(booking);
+        verify(request).setStatus(RideRequestStatus.REJECTED);
+        verify(rideRequestRepository).save(request);
     }
 
+
+    private RideRequest stubPendingBookingRelease() {
+        UUID requestId = UUID.randomUUID();
+        RideRequest request = mock(RideRequest.class);
+        when(proposal.getRequestingBookingId()).thenReturn(bookingId);
+        when(rideBookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+        when(booking.getStatus()).thenReturn(BookingStatus.PENDING_APPROVAL);
+        when(booking.getRideRequestId()).thenReturn(requestId);
+        when(rideRepository.findById(rideId)).thenReturn(Optional.of(ride));
+        when(ride.getAvailableSeats()).thenReturn(0);
+        when(rideRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(request.getStatus()).thenReturn(RideRequestStatus.REQUESTED);
+        return request;
+    }
 
     private void stubExistingProposal() {
         when(proposalRepository.findById(proposalId))
@@ -205,6 +238,16 @@ class RouteChangeProposalServiceImplTest {
 
     @Test
     void submitConsent_shouldActivateProposalAfterAllPassengersApprove() {
+        UUID requestId = UUID.randomUUID();
+        RideRequest request = mock(RideRequest.class);
+        when(proposal.getRequestingBookingId()).thenReturn(bookingId);
+        when(rideBookingRepository.findById(bookingId)).thenReturn(Optional.of(booking));
+        when(booking.getStatus()).thenReturn(BookingStatus.PENDING_APPROVAL);
+        when(booking.getRideRequestId()).thenReturn(requestId);
+        when(booking.getPassengerId()).thenReturn(passengerId);
+        when(rideRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(request.getStatus()).thenReturn(RideRequestStatus.REQUESTED);
+        when(request.getPassengerId()).thenReturn(passengerId);
         when(ride.getId()).thenReturn(rideId);
         when(proposal.getId()).thenReturn(proposalId);
         when(proposal.getBaseRouteVersion()).thenReturn(0L);
@@ -245,6 +288,8 @@ class RouteChangeProposalServiceImplTest {
                 proposalService.submitConsent(proposalId, passengerId, true);
 
         verify(consentRepository).save(consent);
+        verify(booking).setStatus(BookingStatus.CONFIRMED);
+        verify(request).setStatus(RideRequestStatus.MATCHED);
         verify(rideStopRepository).saveAllAndFlush(anyList());
         verify(rideRepository).save(ride);
         verify(proposalRepository).save(proposal);
@@ -320,7 +365,7 @@ class RouteChangeProposalServiceImplTest {
         when(ride.getId()).thenReturn(rideId);
         when(ride.getStatus()).thenReturn(RideStatus.ACCEPTED);
 
-        when(bookingRepository.findById(bookingId))
+        when(rideBookingRepository.findById(bookingId))
                 .thenReturn(Optional.of(booking));
 
         when(booking.getRideId()).thenReturn(rideId);

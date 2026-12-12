@@ -21,11 +21,13 @@ import java.util.UUID;
 public class RouteChangeProposalController {
 
     private final RouteChangeProposalService proposalService;
+    private final com.cabride.ride_service.Service.RideAccessService access;
 
     /**
      * Creates a route-change proposal for a new passenger.
      */
     @PostMapping
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RouteChangeProposalResponse> createProposal(
             @Valid @RequestBody CreateRouteChangeRequest request,
             Principal principal
@@ -45,6 +47,7 @@ public class RouteChangeProposalController {
      * Allows an authenticated passenger to approve or reject a proposal.
      */
     @PostMapping("/{proposalId}/consent")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RouteChangeProposalResponse> submitConsent(
             @PathVariable UUID proposalId,
             @Valid @RequestBody PassengerConsentRequest request,
@@ -67,8 +70,11 @@ public class RouteChangeProposalController {
      */
     @GetMapping("/{proposalId}")
     public ResponseEntity<RouteChangeProposalResponse> getProposal(
-            @PathVariable UUID proposalId
+            @PathVariable UUID proposalId,
+            org.springframework.security.core.Authentication authentication,
+            @RequestHeader("Authorization") String authorization
     ) {
+        access.requireProposal(proposalId, authentication, authorization);
         return ResponseEntity.ok(
                 proposalService.getProposal(proposalId)
         );

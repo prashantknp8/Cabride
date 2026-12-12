@@ -6,6 +6,8 @@ import com.cabride.ride_service.Entity.RideBooking;
 import com.cabride.ride_service.Entity.RideStop;
 import com.cabride.ride_service.Enums.BookingStatus;
 import com.cabride.ride_service.Enums.StopStatus;
+import com.cabride.ride_service.Enums.RideStatus;
+import com.cabride.ride_service.Enums.RideType;
 import com.cabride.ride_service.Enums.StopType;
 import com.cabride.ride_service.Exception.InvalidRideStatusException;
 import com.cabride.ride_service.Repository.RideBookingRepository;
@@ -29,6 +31,8 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class RideStopServiceImplTest {
+    @Mock
+    private com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
 
     @Mock
     private RideStopRepository rideStopRepository;
@@ -240,7 +244,7 @@ class RideStopServiceImplTest {
         when(rideStopRepository.findById(stopId))
                 .thenReturn(Optional.of(stop));
 
-        mockRide(rideId);
+        mockRide(rideId).setStatus(RideStatus.IN_PROGRESS);
 
         assertThrows(IllegalStateException.class, () ->
                 rideStopService.updateStopStatus(
@@ -267,8 +271,14 @@ class RideStopServiceImplTest {
         when(rideStopRepository.findById(stopId))
                 .thenReturn(Optional.of(stop));
 
-        mockRide(rideId);
+        Ride ride = mockRide(rideId);
+        ride.setStatus(RideStatus.IN_PROGRESS);
+        when(rideStopRepository.findByRideIdOrderBySequenceAsc(rideId)).thenReturn(List.of(stop));
 
+        stop.setBookingId(UUID.randomUUID());
+        stop.setStopType(StopType.PICKUP);
+        when(rideBookingRepository.findById(stop.getBookingId())).thenReturn(Optional.of(
+                RideBooking.builder().rideId(rideId).status(BookingStatus.CONFIRMED).build()));
         when(rideStopRepository.save(any(RideStop.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -306,11 +316,17 @@ class RideStopServiceImplTest {
         when(rideStopRepository.findById(stopId))
                 .thenReturn(Optional.of(stop));
 
-        mockRide(rideId);
+        Ride ride = mockRide(rideId);
+        ride.setStatus(RideStatus.IN_PROGRESS);
+        when(rideStopRepository.findByRideIdOrderBySequenceAsc(rideId)).thenReturn(List.of(stop));
 
         when(rideBookingRepository.findById(bookingId))
                 .thenReturn(Optional.of(booking));
 
+        ride.setRideType(RideType.SHARED);
+        ride.setAvailableSeats(0);
+        when(rideStopRepository.findByBookingIdAndStopType(bookingId, StopType.PICKUP))
+                .thenReturn(Optional.of(RideStop.builder().status(StopStatus.COMPLETED).build()));
         when(rideStopRepository.save(any(RideStop.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -323,6 +339,8 @@ class RideStopServiceImplTest {
         assertNotNull(result.getCompletedAt());
         assertEquals(BookingStatus.COMPLETED, booking.getStatus());
 
+        assertEquals(1, ride.getAvailableSeats());
+        verify(rideRepository).save(ride);
         verify(rideBookingRepository).save(booking);
         verify(rideStopRepository).save(stop);
     }
@@ -345,8 +363,14 @@ class RideStopServiceImplTest {
         when(rideStopRepository.findById(stopId))
                 .thenReturn(Optional.of(stop));
 
-        mockRide(rideId);
+        Ride ride = mockRide(rideId);
+        ride.setStatus(RideStatus.IN_PROGRESS);
+        when(rideStopRepository.findByRideIdOrderBySequenceAsc(rideId)).thenReturn(List.of(stop));
 
+        stop.setBookingId(UUID.randomUUID());
+        stop.setStopType(StopType.PICKUP);
+        when(rideBookingRepository.findById(stop.getBookingId())).thenReturn(Optional.of(
+                RideBooking.builder().rideId(rideId).status(BookingStatus.CONFIRMED).build()));
         when(rideStopRepository.save(any(RideStop.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -384,7 +408,9 @@ class RideStopServiceImplTest {
         when(rideStopRepository.findById(stopId))
                 .thenReturn(Optional.of(stop));
 
-        mockRide(rideId);
+        Ride ride = mockRide(rideId);
+        ride.setStatus(RideStatus.IN_PROGRESS);
+        when(rideStopRepository.findByRideIdOrderBySequenceAsc(rideId)).thenReturn(List.of(stop));
 
         when(rideBookingRepository.findById(bookingId))
                 .thenReturn(Optional.of(booking));

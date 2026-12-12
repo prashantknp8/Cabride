@@ -27,6 +27,7 @@ public class RideRequestController {
 
     //need user jwt
     @PostMapping
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RideRequestResponse> createRequest(
             @Valid @RequestBody CreateRideRequest request,
             Authentication authentication
@@ -43,6 +44,7 @@ public class RideRequestController {
     }
 
     @GetMapping("/me")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<List<RideRequestResponse>> getMyRequests(
             Authentication authentication
     ) {
@@ -56,6 +58,7 @@ public class RideRequestController {
     }
 //need driver jwt
     @PostMapping("/{requestId}/accept")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'DRIVER\')")
     public ResponseEntity<RideRequestResponse> acceptRequest(
             @PathVariable UUID requestId,
             @RequestHeader ("Authorization") String authorization
@@ -69,6 +72,7 @@ public class RideRequestController {
 
     //need user jwt
     @PostMapping("/{requestId}/confirm")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RideRequestResponse> confirmRequest(
             @PathVariable UUID requestId,
             @RequestHeader("Authorization") String authorization
@@ -83,6 +87,7 @@ public class RideRequestController {
     }
 
     @GetMapping("/{requestId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RideRequestResponse> getRequestById(
             @PathVariable UUID requestId,
             Authentication authentication
@@ -101,6 +106,7 @@ public class RideRequestController {
         return ResponseEntity.ok(response);
     }// Passenger requests to join an existing shared ride.
     @PostMapping("/{requestId}/shared-booking")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'CUSTOMER\')")
     public ResponseEntity<RouteChangeProposalResponse> bookSharedRide(
             @PathVariable UUID requestId,
             @RequestParam UUID rideId,

@@ -38,6 +38,8 @@ class OsrmRoutingProviderTest {
                 "baseUrl",
                 mockWebServer.url("/").toString()
         );
+        org.springframework.test.util.ReflectionTestUtils.setField(routingProvider, "connectTimeout", 2000);
+        org.springframework.test.util.ReflectionTestUtils.setField(routingProvider, "responseTimeout", 5000);
     }
 
     @AfterEach
@@ -57,7 +59,8 @@ class OsrmRoutingProviderTest {
                             {
                               "distance": 12500.5,
                               "duration": 900.0,
-                              "geometry": "encodedPolyline"
+                              "geometry": "encodedPolyline",
+                              "legs": [{"distance": 12500.5, "duration": 900.0}]
                             }
                           ]
                         }
@@ -150,7 +153,8 @@ class OsrmRoutingProviderTest {
                         {
                           "distance": 1000.0,
                           "duration": 120.0,
-                          "geometry": "testGeometry"
+                          "geometry": "testGeometry",
+                          "legs": [{"distance": 1000.0, "duration": 120.0}]
                         }
                       ]
                     }
@@ -201,7 +205,8 @@ class OsrmRoutingProviderTest {
                         {
                           "distance": 1000.0,
                           "duration": 120.0,
-                          "geometry": "testGeometry"
+                          "geometry": "testGeometry",
+                          "legs": [{"distance": 1000.0, "duration": 120.0}]
                         }
                       ]
                     }
@@ -354,7 +359,8 @@ class OsrmRoutingProviderTest {
                 {
                   "distance": %s,
                   "duration": %s,
-                  "geometry": %s
+                  "geometry": %s,
+                  "legs": [{"distance": 12000.0, "duration": 900.0}]
                 }
               ]
             }

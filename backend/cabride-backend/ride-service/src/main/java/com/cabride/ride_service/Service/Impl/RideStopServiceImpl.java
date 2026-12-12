@@ -4,6 +4,8 @@ import com.cabride.ride_service.Entity.Ride;
 import com.cabride.ride_service.Entity.RideBooking;
 import com.cabride.ride_service.Entity.RideStop;
 import com.cabride.ride_service.Enums.BookingStatus;
+import com.cabride.ride_service.Enums.RideStatus;
+import com.cabride.ride_service.Enums.RideType;
 import com.cabride.ride_service.Enums.StopStatus;
 import com.cabride.ride_service.Enums.StopType;
 import com.cabride.ride_service.Exception.InvalidRideStatusException;
@@ -24,6 +26,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RideStopServiceImpl implements RideStopService {
 
+    private final com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     private final RideStopRepository rideStopRepository;
     private final RideRepository rideRepository;
     private final RideBookingRepository rideBookingRepository;
@@ -115,7 +118,7 @@ public class RideStopServiceImpl implements RideStopService {
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Ride Stop not found"));
 
-        rideRepository.findByIdForUpdate(existingStop.getRideId())
+        Ride ride = rideRepository.findByIdForUpdate(existingStop.getRideId())
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Ride not found"));
 
@@ -128,6 +131,12 @@ public class RideStopServiceImpl implements RideStopService {
 
         }
 
+        if (ride.getStatus() != RideStatus.IN_PROGRESS) {
+            throw new InvalidRideStatusException("Ride must be in progress");
+        }
+        if (status == StopStatus.SKIPPED) {
+            throw new IllegalStateException("Skipping requires a dedicated cancellation workflow");
+        }
         boolean validTransition =
                 (stop.getStatus() == StopStatus.PENDING
                         && (status == StopStatus.ARRIVED
@@ -143,25 +152,38 @@ public class RideStopServiceImpl implements RideStopService {
                             + stop.getStatus() + " -> " + status
             );
         }
+        RideStop next = rideStopRepository.findByRideIdOrderBySequenceAsc(ride.getId())
+                .stream().filter(s -> s.getStatus() == StopStatus.PENDING || s.getStatus() == StopStatus.ARRIVED)
+                .findFirst().orElseThrow(() -> new IllegalStateException("No remaining stops"));
+        if (!Objects.equals(next.getId(), stopId)) {
+            throw new IllegalStateException("Only the next stop may be updated");
+        }
+        RideBooking activeBooking = rideBookingRepository.findById(stop.getBookingId())
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+        if (!Objects.equals(activeBooking.getRideId(), ride.getId()) || activeBooking.getStatus() != BookingStatus.CONFIRMED) {
+            throw new InvalidRideStatusException("Stop requires a confirmed booking on this ride");
+        }
+        if (stop.getStopType() == StopType.DROP) {
+            RideStop pickup = rideStopRepository.findByBookingIdAndStopType(stop.getBookingId(), StopType.PICKUP)
+                    .orElseThrow(() -> new IllegalStateException("Pickup stop missing"));
+            if (pickup.getStatus() != StopStatus.COMPLETED) {
+                throw new IllegalStateException("Pickup must be completed before drop-off");
+            }
+        }
+        if (status == StopStatus.COMPLETED) fareLedger.settle(ride, stop);
         stop.setStatus(status);
         if (status == StopStatus.COMPLETED) {
             stop.setCompletedAt(LocalDateTime.now());
 
             if (stop.getStopType() == StopType.DROP) {
 
-                RideBooking booking = rideBookingRepository
-                        .findById(stop.getBookingId())
-                        .orElseThrow(() ->
-                                new ResourceNotFoundException("Booking not found"));
-
-                if (booking.getStatus() != BookingStatus.CONFIRMED) {
-                    throw new InvalidRideStatusException(
-                            "Only confirmed bookings can be completed"
-                    );
+                activeBooking.setFare(fareLedger.finalizedFare(ride.getId(), activeBooking.getId()));
+                activeBooking.setStatus(BookingStatus.COMPLETED);
+                rideBookingRepository.save(activeBooking);
+                if (ride.getRideType() == RideType.SHARED) {
+                    ride.setAvailableSeats(Math.addExact(ride.getAvailableSeats(), 1));
+                    rideRepository.save(ride);
                 }
-
-                booking.setStatus(BookingStatus.COMPLETED);
-                rideBookingRepository.save(booking);
             }
         }
 

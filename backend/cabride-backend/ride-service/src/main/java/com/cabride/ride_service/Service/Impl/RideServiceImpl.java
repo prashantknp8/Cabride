@@ -20,6 +20,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class RideServiceImpl implements RideService {
+    private final com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     private final RideRepository rideRepository;
     private final DriverClient driverClient;
     private final RideStopRepository rideStopRepository;
@@ -29,7 +30,7 @@ public class RideServiceImpl implements RideService {
     @Override
     @Transactional
     public void startRide(UUID rideId, UUID driverId,String token) {
-        Ride ride=rideRepository.findById(rideId)
+        Ride ride=rideRepository.findByIdForUpdate(rideId)
                 .orElseThrow(()-> new ResourceNotFoundException(
                         "Ride not found"
                 ));
@@ -43,6 +44,7 @@ public class RideServiceImpl implements RideService {
             );
         }
         validateRideStops(rideId);
+        fareLedger.initialize(ride);
 
         // Update Driver Service: RESERVED -> ON_TRIP
         driverClient.startTrip(driverId, token);
@@ -168,12 +170,21 @@ public class RideServiceImpl implements RideService {
             );
         }
 
+        Set<UUID> cancelledIds = new HashSet<>();
+        for (RideBooking booking : bookings) {
+            if (booking.getStatus() == BookingStatus.CANCELLED) cancelledIds.add(booking.getId());
+        }
+        if (bookings.stream().allMatch(b -> b.getStatus() == BookingStatus.CANCELLED)) {
+            throw new InvalidRideStatusException("Ride requires an active booking");
+        }
+
         Map<UUID, Integer> pickupPositions = new HashMap<>();
         Map<UUID, Integer> dropPositions = new HashMap<>();
 
         for (int i = 0; i < stops.size(); i++) {
 
             RideStop stop = stops.get(i);
+            if (cancelledIds.contains(stop.getBookingId())) continue;
 
             if (stop.getStatus() != StopStatus.PENDING) {
                 throw new InvalidRideStatusException(
@@ -198,6 +209,7 @@ public class RideServiceImpl implements RideService {
 
         for (RideBooking booking : bookings) {
 
+            if (booking.getStatus() == BookingStatus.CANCELLED) continue;
             if (booking.getStatus() != BookingStatus.CONFIRMED) {
                 throw new InvalidRideStatusException(
                         "All bookings must be confirmed before the ride starts"

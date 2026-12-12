@@ -21,6 +21,7 @@ public class RideController {
 
     // driver jwt
     @PostMapping("/{rideId}/start")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'DRIVER\')")
     public ResponseEntity<ApiResponse> startRide(
             @PathVariable UUID rideId,
             @RequestHeader("Authorization") String authorization,
@@ -39,6 +40,7 @@ public class RideController {
     }
 
     @PostMapping("/{rideId}/complete")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'DRIVER\')")
     public ResponseEntity<ApiResponse> completeRide(
             @PathVariable UUID rideId,
             @RequestHeader ("Authorization") String authorization){
