@@ -1,5 +1,7 @@
 package com.cabride.ride_service.Service.Impl;
 
+import com.cabride.ride_service.Service.RideLifecycleEvents;
+import com.cabride.ride_service.Dto.Response.RideLifecycleEvent.Type;
 import com.cabride.ride_service.Dto.Request.CreateRouteChangeRequest;
 import com.cabride.ride_service.Dto.Response.RouteChangeProposalResponse;
 import com.cabride.ride_service.Entity.*;
@@ -27,6 +29,7 @@ import java.util.stream.Collectors;
 public class RouteChangeProposalServiceImpl
         implements RouteChangeProposalService {
 
+    private final RideLifecycleEvents lifecycleEvents;
     private final RideRepository rideRepository;
     private final RideStopRepository rideStopRepository;
     private final RideBookingRepository rideBookingRepository;
@@ -92,7 +95,7 @@ public class RouteChangeProposalServiceImpl
         validateRequestingBooking(requestingBooking);
 
         // Supersede any earlier proposal that has not been finalized.
-        supersedePendingProposals(ride.getId());
+        supersedePendingProposals(ride);
 
         RouteInsertionRequest insertionRequest = new RouteInsertionRequest();
         insertionRequest.setRideId(request.getRideId());
@@ -144,7 +147,8 @@ public class RouteChangeProposalServiceImpl
                 .map(impact -> impact.getBookingId())
                 .collect(Collectors.toSet());
 
-        createRequiredConsents(proposal, affectedBookingIds);
+        createRequiredConsents(proposal, affectedBookingIds, ride);
+        notifyProposal(Type.PROPOSAL_CREATED, proposal, ride);
 
         long requiredConsents = consentRepository.countByProposalIdAndStatus(
                 proposal.getId(),
@@ -218,6 +222,7 @@ public class RouteChangeProposalServiceImpl
 
             proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
             proposalRepository.save(proposal);
+            notifyProposal(Type.PROPOSAL_EXPIRED, proposal, ride);
 
             releasePendingBooking(
                     proposal,
@@ -237,6 +242,7 @@ public class RouteChangeProposalServiceImpl
         if (currentRouteVersion != proposal.getBaseRouteVersion()) {
             proposal.setStatus(RouteChangeProposalStatus.SUPERSEDED);
             proposalRepository.save(proposal);
+            notifyProposal(Type.PROPOSAL_SUPERSEDED, proposal, ride);
 
             releasePendingBooking(
                     proposal,
@@ -281,6 +287,7 @@ public class RouteChangeProposalServiceImpl
         if (!approved) {
             proposal.setStatus(RouteChangeProposalStatus.REJECTED);
             proposalRepository.save(proposal);
+            notifyProposal(Type.PROPOSAL_REJECTED, proposal, ride);
 
             releasePendingBooking(
                     proposal,
@@ -379,7 +386,7 @@ public class RouteChangeProposalServiceImpl
      */
     private void createRequiredConsents(
             RouteChangeProposal proposal,
-            Set<UUID> affectedBookingIds
+            Set<UUID> affectedBookingIds, Ride ride
     ) {
         for (UUID bookingId : affectedBookingIds) {
             RideBooking booking = rideBookingRepository.findById(bookingId)
@@ -404,6 +411,7 @@ public class RouteChangeProposalServiceImpl
                     .build();
 
             consentRepository.save(consent);
+            lifecycleEvents.proposal(Type.CONSENT_REQUESTED, ride, proposal, Set.of(booking.getPassengerId()), false);
         }
     }
 
@@ -431,6 +439,7 @@ public class RouteChangeProposalServiceImpl
                 || !proposal.getExpiresAt().isAfter(LocalDateTime.now())) {
             proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
             proposalRepository.save(proposal);
+            notifyProposal(Type.PROPOSAL_EXPIRED, proposal, ride);
             releasePendingBooking(
                     proposal,
                     RideRequestStatus.EXPIRED
@@ -446,6 +455,7 @@ public class RouteChangeProposalServiceImpl
         if (!Objects.equals(activeVersion, proposal.getBaseRouteVersion())) {
             proposal.setStatus(RouteChangeProposalStatus.SUPERSEDED);
             proposalRepository.save(proposal);
+            notifyProposal(Type.PROPOSAL_SUPERSEDED, proposal, ride);
             releasePendingBooking(
                     proposal,
                     RideRequestStatus.REJECTED
@@ -597,6 +607,7 @@ public class RouteChangeProposalServiceImpl
         // Mark the proposal as successfully activated.
         proposal.setStatus(RouteChangeProposalStatus.APPROVED);
         proposalRepository.save(proposal);
+        notifyProposal(Type.PROPOSAL_APPROVED, proposal, ride);
 
         // Only newly created shared bookings need confirmation here.
 // Existing confirmed bookings must remain unchanged.
@@ -624,6 +635,7 @@ public class RouteChangeProposalServiceImpl
 
             requestingBooking.setStatus(BookingStatus.CONFIRMED);
             rideBookingRepository.save(requestingBooking);
+            lifecycleEvents.booking(Type.BOOKING_CONFIRMED, ride, requestingBooking);
 
             rideRequest.setStatus(RideRequestStatus.MATCHED);
             rideRequestRepository.save(rideRequest);
@@ -634,17 +646,34 @@ public class RouteChangeProposalServiceImpl
         }
 
 
+        lifecycleEvents.ride(Type.ROUTE_VERSION_CHANGED, ride);
+        lifecycleEvents.ride(Type.FARE_UPDATED, ride);
         return true;
     }
 
 
-    private void expireIfNecessary(RouteChangeProposal proposal) {
-        if (proposal.getStatus() == RouteChangeProposalStatus.PENDING
-                && !proposal.getExpiresAt().isAfter(LocalDateTime.now())) {
-
-            proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
-            proposalRepository.save(proposal);
+    private void notifyProposal(Type type, RouteChangeProposal proposal, Ride ride) {
+        Set<UUID> recipients = new HashSet<>();
+        rideBookingRepository.findById(proposal.getRequestingBookingId())
+                .filter(b -> Objects.equals(ride.getId(), b.getRideId()))
+                .ifPresent(b -> { if (b.getPassengerId() != null) recipients.add(b.getPassengerId()); });
+        for (PassengerConsent consent : consentRepository.findByProposalId(proposal.getId())) {
+            if (consent.getPassengerId() != null) recipients.add(consent.getPassengerId());
         }
+        lifecycleEvents.proposal(type, ride, proposal, recipients, true);
+    }
+
+    @Override
+    @Transactional
+    public void expireProposal(UUID rideId, UUID proposalId) {
+        Ride ride = rideRepository.findByIdForUpdate(rideId).orElseThrow();
+        RouteChangeProposal proposal = proposalRepository.findByIdForUpdate(proposalId).orElseThrow();
+        if (!rideId.equals(proposal.getRideId()) || proposal.getStatus() != RouteChangeProposalStatus.PENDING
+                || proposal.getExpiresAt() == null || proposal.getExpiresAt().isAfter(LocalDateTime.now())) return;
+        proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
+        proposalRepository.save(proposal);
+        releasePendingBooking(proposal, RideRequestStatus.EXPIRED);
+        notifyProposal(Type.PROPOSAL_EXPIRED, proposal, ride);
     }
 
     private RouteChangeProposalResponse toResponse(
@@ -668,7 +697,8 @@ public class RouteChangeProposalServiceImpl
      * This ensures that passengers cannot approve multiple proposals
      * based on different versions of the same route.
      */
-    private void supersedePendingProposals(UUID rideId) {
+    private void supersedePendingProposals(Ride ride) {
+        UUID rideId = ride.getId();
 
         // Find all proposals that are still waiting for passenger consent.
         List<RouteChangeProposal> pendingProposals =
@@ -692,6 +722,7 @@ public class RouteChangeProposalServiceImpl
                             : RouteChangeProposalStatus.SUPERSEDED
             );
 
+            notifyProposal(expired ? Type.PROPOSAL_EXPIRED : Type.PROPOSAL_SUPERSEDED, proposal, ride);
             releasePendingBooking(
                     proposal,
                     expired

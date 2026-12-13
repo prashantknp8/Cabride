@@ -18,5 +18,7 @@ public interface RouteChangeProposalService {
             boolean approved
     );
 
+    void expireProposal(UUID rideId, UUID proposalId);
+
     RouteChangeProposalResponse getProposal(UUID proposalId);
 }

@@ -44,6 +44,7 @@ class RouteChangeProposalServiceImplTest {
     @Mock private RouteInsertionService routeInsertionService;
     @Mock private RideBooking booking;
 
+    @Mock private com.cabride.ride_service.Service.RideLifecycleEvents lifecycleEvents;
     @InjectMocks
     private RouteChangeProposalServiceImpl proposalService;
 

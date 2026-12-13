@@ -47,6 +47,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 UUID userId=jwtService.extractUserId(token);
                 String role=jwtService.extractRole(token);
 
+                System.out.println(">>> EXTRACTED ROLE: " + role);
+                System.out.println(">>> GRANTED AUTHORITY: ROLE_" + role);
+
                 UsernamePasswordAuthenticationToken authentication=
                         new UsernamePasswordAuthenticationToken(
                                 userId,
@@ -60,6 +63,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                 SecurityContextHolder
                         .getContext().setAuthentication(authentication);
+                System.out.println(">>> AUTHENTICATED: "
+                        + authentication.isAuthenticated());
+
+                System.out.println(">>> AUTHORITIES: "
+                        + authentication.getAuthorities());
 
 
             }

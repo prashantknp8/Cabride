@@ -1,3 +1,4 @@
+import {useLifecycleRefresh} from '../../context/LiveContext';
 import {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {CarFront, Inbox, Star, History, RefreshCw, ArrowRight} from 'lucide-react';
@@ -16,11 +17,11 @@ function Panel({title,state,empty,children}) {
 }
 export default function DriverDashboard(){
   const [state,setState] = useState(initial);
-  const [revision,setRevision] = useState(0);
+  const [revision,setRevision] = useState(0);useLifecycleRefresh(setRevision);
   useEffect(()=>{
     const controller = new AbortController();
     const signal = controller.signal;
-    setState(initial());
+
     const update = (key,value) => {if(!signal.aborted) setState(prev=>({...prev,[key]:{loading:false,data:null,error:null,...value}}));};
     async function load(){
       try {

@@ -9,7 +9,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import org.springframework.web.reactive.function.client.WebClient;
 
 import java.io.IOException;
 import java.util.List;
@@ -28,9 +27,7 @@ class OsrmRoutingProviderTest {
         mockWebServer.start();
 
         // Configure the provider to call the local mock server.
-        routingProvider = new OsrmRoutingProvider(
-                WebClient.builder()
-        );
+        routingProvider = new OsrmRoutingProvider();
 
         // Inject the mock server URL into the provider.
         org.springframework.test.util.ReflectionTestUtils.setField(
@@ -174,46 +171,25 @@ class OsrmRoutingProviderTest {
         assertNotNull(requestPath);
         assertTrue(requestPath.startsWith("/route/v1/driving/"));
 
-        String decodedPath = java.net.URLDecoder.decode(
-                requestPath,
-                java.nio.charset.StandardCharsets.UTF_8
-        );
-
-        assertTrue(
-                decodedPath.contains("80.3319,26.4499;80.2329,26.5123"),
-                "OSRM must receive coordinates in longitude,latitude order"
-        );
-
-        assertTrue(
-                requestPath.contains(
-                        "80.3319%2C26.4499%3B80.2329%2C26.5123"
-                ),
-                "OSRM must receive coordinates in longitude,latitude order"
+        assertEquals(
+                "/route/v1/driving/80.3319,26.4499;80.2329,26.5123"
+                        + "?overview=full&geometries=polyline",
+                requestPath
         );
     }
     @Test
     void calculateRoute_shouldThrowWhenResponseTimeoutOccurs() {
 
-        // Simulate an OSRM server that responds after 7 seconds.
-        mockWebServer.enqueue(new MockResponse()
-                .setHeadersDelay(7, java.util.concurrent.TimeUnit.SECONDS)
-                .setHeader("Content-Type", "application/json")
-                .setBody("""
-                    {
-                      "code": "Ok",
-                      "routes": [
-                        {
-                          "distance": 1000.0,
-                          "duration": 120.0,
-                          "geometry": "testGeometry",
-                          "legs": [{"distance": 1000.0, "duration": 120.0}]
-                        }
-                      ]
-                    }
-                    """));
+        // All three attempts must time out, including the two retries.
+        for (int attempt = 0; attempt < 3; attempt++) {
+            mockWebServer.enqueue(new MockResponse()
+                    .setHeadersDelay(1, java.util.concurrent.TimeUnit.SECONDS)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("{}"));
+        }
 
         org.springframework.test.util.ReflectionTestUtils.setField(
-                routingProvider, "responseTimeout", 5000
+                routingProvider, "responseTimeout", 200
         );
 
         List<Coordinate> coordinates = List.of(

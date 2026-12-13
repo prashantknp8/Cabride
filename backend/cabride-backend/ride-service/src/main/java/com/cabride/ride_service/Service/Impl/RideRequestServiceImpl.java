@@ -1,5 +1,7 @@
 package com.cabride.ride_service.Service.Impl;
 
+import com.cabride.ride_service.Service.RideLifecycleEvents;
+import com.cabride.ride_service.Dto.Response.RideLifecycleEvent.Type;
 import com.cabride.ride_service.Client.DriverClient;
 import com.cabride.ride_service.Dto.Request.CreateRideRequest;
 import com.cabride.ride_service.Dto.Request.CreateRouteChangeRequest;
@@ -18,6 +20,7 @@ import com.cabride.ride_service.Repository.RideBookingRepository;
 import com.cabride.ride_service.Repository.RideRepository;
 import com.cabride.ride_service.Repository.RideRequestRepository;
 import com.cabride.ride_service.Service.RideRequestService;
+import com.cabride.ride_service.Service.RideStopService;
 import com.cabride.ride_service.Service.RouteChangeProposalService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,11 +34,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RideRequestServiceImpl implements RideRequestService {
 
+    private final RideLifecycleEvents lifecycleEvents;
     private final RideRequestRepository rideRequestRepository;
     private final RouteChangeProposalService routeChangeProposalService;
     private final DriverClient driverClient;
     private final RideRepository rideRepository;
     private final RideBookingRepository rideBookingRepository;
+    private final RideStopService rideStopService;
 
     @Override
     @Transactional
@@ -53,6 +58,7 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .build();
 
         RideRequest savedRequest = rideRequestRepository.save(rideRequest);
+        lifecycleEvents.request(Type.RIDE_REQUESTED, savedRequest);
 
         return mapToResponse(savedRequest);
     }
@@ -103,9 +109,11 @@ public class RideRequestServiceImpl implements RideRequestService {
         rideRequest.setStatus(RideRequestStatus.DRIVER_ACCEPTED);
 
         RideRequest savedRequest = rideRequestRepository.save(rideRequest);
+        lifecycleEvents.request(Type.RIDE_ACCEPTED, savedRequest);
 
         return mapToResponse(savedRequest);
     }
+
 
 
     @Override
@@ -125,7 +133,7 @@ public class RideRequestServiceImpl implements RideRequestService {
                         "Request not found or not awaiting confirmation"
                 ));
 
-        if(rideBookingRepository.existsByRideRequestId(request.getId())){
+        if (rideBookingRepository.existsByRideRequestId(request.getId())) {
             throw new IllegalStateException(
                     "This ride request has already been confirmed"
             );
@@ -169,13 +177,31 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .status(BookingStatus.CONFIRMED)
                 .build();
 
-        rideBookingRepository.save(booking);
+        RideBooking confirmedBooking =
+                rideBookingRepository.save(booking);
+
+        // F6.9.2: Initialize pickup and drop-off stops.
+        rideStopService.createStops(
+                savedRide.getId(),
+                confirmedBooking.getId(),
+                request.getPickupLat(),
+                request.getPickupLon(),
+                request.getDestinationLat(),
+                request.getDestinationLon()
+        );
 
         request.setStatus(RideRequestStatus.MATCHED);
         rideRequestRepository.save(request);
 
+        lifecycleEvents.booking(
+                Type.BOOKING_CONFIRMED,
+                savedRide,
+                confirmedBooking
+        );
+
         return mapToResponse(request);
     }
+
     @Override
     @Transactional
     public RouteChangeProposalResponse bookSharedRide(

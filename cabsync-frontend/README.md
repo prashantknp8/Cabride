@@ -32,3 +32,12 @@ Dedicated active ride, incoming request and passenger booking/request pages. Acc
 
 ## F4.7 history
 Requires the matching ride-service controller update (GET /api/rides/history). Passenger history is booking-scoped; driver history is ride-scoped. Dates are server-local timestamps. No driver earnings are inferred.
+
+## F5.1 — Interactive map
+Run `npm install` before `npm run dev` or `npm run build` (new Leaflet and React Leaflet dependencies). Open `/passenger/book`. The map defaults to Kanpur; location is requested only after clicking the location button. Geolocation requires localhost or HTTPS and permission. Tiles require internet access and are subject to OpenStreetMap tile usage policy. No booking, geocoding or route calculation is performed in this batch.
+
+### F5.2
+Select pickup and destination on the map, drag markers, use GPS as pickup, swap or clear points. Coordinates are validated locally; no booking is submitted.
+
+## Day 3 combined F5.3–F5.9
+Uses F4.7 ride-service backend. Create request, search/join existing shared rides, review route/fare previews, consent, and retrieve booking fare ledger. New requests are normal open requests; backend creates SOLO rides and does not accept a ride preference. The indicative fare uses straight-line distance and ₹15/km, not a road quote. Existing shared rides must be available in backend data. Proposal IDs are stored per request in sessionStorage for recovery within the tab. Active ride stop booking IDs are not ownership-filtered; fare endpoint enforces ownership. History fare uses actual booking ID. No new dependencies beyond F5.1. Run npm install, npm run build, npm run dev; verify two-role lifecycle, shared matching, consent, fare ownership and responsive rendering locally. Static syntax/import checks only; production build unavailable here (Vite missing).

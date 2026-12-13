@@ -1,5 +1,7 @@
 package com.cabride.ride_service.Service.Impl;
 
+import com.cabride.ride_service.Service.RideLifecycleEvents;
+import com.cabride.ride_service.Dto.Response.RideLifecycleEvent.Type;
 import com.cabride.ride_service.Entity.Ride;
 import com.cabride.ride_service.Entity.RideBooking;
 import com.cabride.ride_service.Entity.RideStop;
@@ -26,6 +28,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RideStopServiceImpl implements RideStopService {
 
+    private final RideLifecycleEvents lifecycleEvents;
     private final com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     private final RideStopRepository rideStopRepository;
     private final RideRepository rideRepository;
@@ -170,7 +173,10 @@ public class RideStopServiceImpl implements RideStopService {
                 throw new IllegalStateException("Pickup must be completed before drop-off");
             }
         }
-        if (status == StopStatus.COMPLETED) fareLedger.settle(ride, stop);
+        if (status == StopStatus.COMPLETED) {
+            fareLedger.settle(ride, stop);
+            lifecycleEvents.ride(Type.FARE_UPDATED, ride);
+        }
         stop.setStatus(status);
         if (status == StopStatus.COMPLETED) {
             stop.setCompletedAt(LocalDateTime.now());
@@ -180,6 +186,8 @@ public class RideStopServiceImpl implements RideStopService {
                 activeBooking.setFare(fareLedger.finalizedFare(ride.getId(), activeBooking.getId()));
                 activeBooking.setStatus(BookingStatus.COMPLETED);
                 rideBookingRepository.save(activeBooking);
+                lifecycleEvents.booking(Type.BOOKING_COMPLETED, ride, activeBooking);
+                lifecycleEvents.booking(Type.FARE_UPDATED, ride, activeBooking);
                 if (ride.getRideType() == RideType.SHARED) {
                     ride.setAvailableSeats(Math.addExact(ride.getAvailableSeats(), 1));
                     rideRepository.save(ride);

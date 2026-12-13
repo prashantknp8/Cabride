@@ -1,6 +1,7 @@
 package com.cabride.ride_service.Exception;
 
 import jakarta.validation.ConstraintViolationException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.time.LocalDateTime;
 
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -57,6 +59,18 @@ public class GlobalExceptionHandler {
     ){
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(buildResponse(ex.getMessage()));
+    }
+
+    @ExceptionHandler(RoutingException.class)
+    public ResponseEntity<ErrorResponse> handleRoutingException(
+            RoutingException ex
+    ) {
+        log.error("OSRM routing failure: {}", ex.getMessage(), ex);
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(buildResponse(
+                        "Route calculation failed. Please try again shortly."
+                ));
     }
 
     private ErrorResponse buildResponse(String message) {

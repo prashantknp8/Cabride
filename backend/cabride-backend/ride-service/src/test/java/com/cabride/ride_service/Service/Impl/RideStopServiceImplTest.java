@@ -43,6 +43,7 @@ class RideStopServiceImplTest {
     @Mock
     private RideBookingRepository rideBookingRepository;
 
+    @Mock private com.cabride.ride_service.Service.RideLifecycleEvents lifecycleEvents;
     @InjectMocks
     private RideStopServiceImpl rideStopService;
 

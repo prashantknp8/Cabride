@@ -7,18 +7,20 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.netty.http.client.HttpClient;
+import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.net.URI;
 
 @Component
-@RequiredArgsConstructor
 public class OsrmRoutingProvider implements RoutingProvider{
 
-    private final WebClient.Builder webClientBuilder;
+
 
     @Value("${cabride.routing.osrm.base-url}")
     private String baseUrl;
@@ -51,24 +53,50 @@ public class OsrmRoutingProvider implements RoutingProvider{
                 )
                 .responseTimeout(Duration.ofMillis(responseTimeout));
 
-        WebClient webClient = webClientBuilder
+        WebClient webClient = WebClient.builder()
                 .baseUrl(baseUrl)
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .build();
 
+        URI routeUri = URI.create(
+                baseUrl.replaceAll("/+$", "")
+                        + "/route/v1/driving/"
+                        + coordinatesPath
+                        + "?overview=full&geometries=polyline"
+        );
+
+        System.out.println(">>> OSRM REQUEST URI: " + routeUri);
+
         try {
             OsrmRouteResponse response = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .path("/route/v1/driving/{coordinates}")
-                            .queryParam("overview", "full")
-                            .queryParam("geometries", "polyline")
-                            .build(coordinatesPath))
+                    .uri(routeUri)
+                    .header("User-Agent", "CabRide/1.0")
+                    .header("Accept", "application/json")
                     .retrieve()
                     .onStatus(
                             HttpStatusCode::isError,
                             clientResponse -> clientResponse.createException()
                     )
                     .bodyToMono(OsrmRouteResponse.class)
+                    .retryWhen(
+                            Retry.backoff(2, Duration.ofMillis(500))
+                                    .maxBackoff(Duration.ofSeconds(2))
+                                    .filter(error -> {
+                                        if (error instanceof WebClientResponseException ex) {
+                                            int status = ex.getStatusCode().value();
+
+                                            return status == 502
+                                                    || status == 503
+                                                    || status == 504;
+                                        }
+
+                                        return error instanceof WebClientRequestException;
+                                    })
+                                    .onRetryExhaustedThrow(
+                                            (retrySpec, retrySignal) ->
+                                                    retrySignal.failure()
+                                    )
+                    )
                     .block();
 
             // Validate the response returned by OSRM.
@@ -121,16 +149,21 @@ public class OsrmRoutingProvider implements RoutingProvider{
                     legs
             );
 
-        } catch (WebClientResponseException exception) {
+        }  catch (WebClientResponseException exception) {
 
-            // Preserve HTTP status information in the routing error.
-            throw new RoutingException(
-                    "OSRM routing request failed with HTTP status: "
-                            + exception.getStatusCode(),
-                    exception
-            );
+        System.err.println("OSRM URI: " + routeUri);
+        System.err.println("OSRM STATUS: " + exception.getStatusCode());
+        System.err.println("OSRM BODY: " + exception.getResponseBodyAsString());
+        System.err.println("OSRM HEADERS: " + exception.getHeaders());
 
-        } catch (RuntimeException exception) {
+        throw new RoutingException(
+                "OSRM routing request failed with HTTP status: "
+                        + exception.getStatusCode(),
+                exception
+        );
+    }
+
+        catch (RuntimeException exception) {
 
             // Preserve already-normalized routing failures.
             if (exception instanceof RoutingException) {

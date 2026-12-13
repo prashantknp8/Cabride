@@ -1,5 +1,7 @@
 package com.cabride.ride_service.Service.Impl;
 
+import com.cabride.ride_service.Service.RideLifecycleEvents;
+import com.cabride.ride_service.Dto.Response.RideLifecycleEvent.Type;
 import com.cabride.ride_service.Client.DriverClient;
 import com.cabride.ride_service.Entity.*;
 import com.cabride.ride_service.Enums.*;
@@ -20,6 +22,7 @@ import java.util.*;
 @Service
 @RequiredArgsConstructor
 public class RideServiceImpl implements RideService {
+    private final RideLifecycleEvents lifecycleEvents;
     private final com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     private final RideRepository rideRepository;
     private final DriverClient driverClient;
@@ -51,6 +54,8 @@ public class RideServiceImpl implements RideService {
 
         ride.setStatus(RideStatus.IN_PROGRESS);
         rideRepository.save(ride);
+        lifecycleEvents.ride(Type.RIDE_STARTED, ride);
+        lifecycleEvents.ride(Type.FARE_UPDATED, ride);
 
 
     }
@@ -149,6 +154,7 @@ public class RideServiceImpl implements RideService {
         // Update Ride: IN_PROGRESS -> COMPLETED
         ride.setStatus(RideStatus.COMPLETED);
         rideRepository.save(ride);
+        lifecycleEvents.ride(Type.RIDE_COMPLETED, ride);
     }
 
     
