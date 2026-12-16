@@ -19,6 +19,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.cabride.ride_service.Service.RouteInsertionService;
+import com.cabride.ride_service.Dto.Request.RouteInsertionRequest;
+import com.cabride.ride_service.Dto.Response.RouteInsertionResult;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -38,9 +42,10 @@ public class RideMatchingServiceImpl implements RideMatchingService {
     private final RideRepository rideRepository;
     private final RideRequestRepository rideRequestRepository;
     private final RideBookingRepository rideBookingRepository;
+    private final RouteInsertionService routeInsertionService;
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public List<MatchRideResponse> findMatchingRides(MatchRideRequest matchRequest) {
 
         RideRequest rideRequest = rideRequestRepository
@@ -57,7 +62,7 @@ public class RideMatchingServiceImpl implements RideMatchingService {
 
         List<Ride> candidateRides = rideRepository.findByRideTypeAndStatusInAndAvailableSeatsGreaterThan(
                 RideType.SHARED,
-                List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS),
+                List.of(RideStatus.ACCEPTED),
                 0
         );
 
@@ -82,6 +87,7 @@ public class RideMatchingServiceImpl implements RideMatchingService {
 
         // Remove rides where this passenger already has an active booking.
         List<Ride> eligibleRides = candidateRides.stream()
+                .filter(ride -> ride.getStatus() == RideStatus.ACCEPTED)
                 .filter(ride -> !excludedRideIds.contains(ride.getId()))
                 .toList();
 
@@ -171,9 +177,28 @@ public class RideMatchingServiceImpl implements RideMatchingService {
                 .toList();
 
 // Convert ranked candidates into response objects.
-        return rankedRides.stream()
-                .map(this::mapToResponse)
-                .toList();
+        List<MatchRideResponse> matches = new ArrayList<>(rankedRides.stream()
+                .map(this::mapToResponse).toList());
+
+        // Live rides use road-route feasibility, not their historical pickup or
+        // unreserved seat count. A full vehicle may free a seat before pickup.
+        record LiveMatch(Ride ride, RouteInsertionResult result) {}
+        List<LiveMatch> liveMatches = new ArrayList<>();
+        for (Ride ride : rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS)) {
+            if (ride.getStatus() != RideStatus.IN_PROGRESS || ride.getRideType() != RideType.SHARED
+                    || excludedRideIds.contains(ride.getId()) || ride.getAvailableSeats() == null
+                    || ride.getAvailableSeats() < 0) continue;
+            // Temporary identity only; no booking or route is persisted.
+            RouteInsertionResult result = routeInsertionService.evaluateInsertion(new RouteInsertionRequest(
+                    ride.getId(), UUID.randomUUID(), rideRequest.getPickupLat(), rideRequest.getPickupLon(),
+                    rideRequest.getDestinationLat(), rideRequest.getDestinationLon()));
+            if (result != null && result.isFeasible()) liveMatches.add(new LiveMatch(ride, result));
+        }
+        liveMatches.sort(Comparator.comparingDouble((LiveMatch match) -> match.result().getPickupWaitSeconds())
+                .thenComparingDouble(match -> match.result().getAdditionalDurationSeconds())
+                .thenComparing(match -> match.ride().getId()));
+        liveMatches.forEach(match -> matches.add(mapToResponse(match.ride())));
+        return List.copyOf(matches);
 
     }
 

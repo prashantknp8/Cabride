@@ -52,15 +52,33 @@ public class PassengerFareService {
     }
 
     public List<Preview> preview(Ride ride, RouteChangeProposal proposal, UUID passengerId) {
-        if (!ride.getId().equals(proposal.getRideId()) || ride.getStatus()!=RideStatus.ACCEPTED || proposal.getStatus()!=RouteChangeProposalStatus.PENDING || !Objects.equals(ride.getRouteVersion(),proposal.getBaseRouteVersion()) || !proposal.getExpiresAt().isAfter(java.time.LocalDateTime.now())) throw new IllegalStateException("Proposal is not eligible for a pre-trip fare preview");
-        var current=quote(currentStops(ride));
+        if (!ride.getId().equals(proposal.getRideId()) || (ride.getStatus()!=RideStatus.ACCEPTED && ride.getStatus()!=RideStatus.IN_PROGRESS) || proposal.getStatus()!=RouteChangeProposalStatus.PENDING || !Objects.equals(ride.getRouteVersion(),proposal.getBaseRouteVersion()) || !proposal.getExpiresAt().isAfter(java.time.LocalDateTime.now())) throw new IllegalStateException("Proposal is not eligible for a fare preview");
+        var current=ride.getStatus()==RideStatus.ACCEPTED ? quote(currentStops(ride)).bookingFares() : ledgerTotals(ride);
         List<RideStop> proposed=proposalStops.findByProposalIdOrderBySequenceAsc(proposal.getId()).stream().map(s -> {
             RideStop stop=new RideStop();
             stop.setBookingId(s.getBookingId()); stop.setSequence(s.getSequence()); stop.setStopType(s.getStopType()); stop.setStatus(s.getStatus()); stop.setLatitude(s.getLatitude()); stop.setLongitude(s.getLongitude()); return stop;
         }).toList();
-        var next=quote(proposed);
+        var next=ride.getStatus()==RideStatus.ACCEPTED ? quote(proposed).bookingFares() : ongoingTotals(ride, proposed);
         return bookings.findByRideId(ride.getId()).stream().filter(b -> passengerId.equals(b.getPassengerId()) && (b.getStatus()==BookingStatus.CONFIRMED || b.getId().equals(proposal.getRequestingBookingId())))
-                .map(b -> new Preview(b.getId(),proposal.getBaseRouteVersion(),proposal.getProposedRouteVersion(),current.bookingFares().get(b.getId()),next.bookingFares().get(b.getId()))).toList();
+                .map(b -> new Preview(b.getId(),proposal.getBaseRouteVersion(),proposal.getProposedRouteVersion(),current.get(b.getId()),next.get(b.getId()))).toList();
+    }
+    private Map<UUID,BigDecimal> ledgerTotals(Ride ride) {
+        var rows=segments.findByRideId(ride.getId());
+        if(rows.isEmpty()) throw new IllegalStateException("Fare ledger unavailable");
+        Map<UUID,BigDecimal> totals=new HashMap<>();
+        for(var row:rows) if(row.getSettledAt()!=null || Objects.equals(row.getRouteVersion(),ride.getRouteVersion()))
+            row.getAllocations().forEach((id,amount)->totals.merge(UUID.fromString(id),amount,BigDecimal::add));
+        return totals;
+    }
+    private Map<UUID,BigDecimal> ongoingTotals(Ride ride,List<RideStop> proposed) {
+        Map<UUID,BigDecimal> totals=new HashMap<>();
+        var rows=segments.findByRideId(ride.getId());
+        if(rows.isEmpty()) throw new IllegalStateException("Fare ledger unavailable");
+        for(var row:rows) if(row.getSettledAt()!=null)
+            row.getAllocations().forEach((id,amount)->totals.merge(UUID.fromString(id),amount,BigDecimal::add));
+        var plan=pricing.remaining(proposed,routing,rate);
+        plan.quote().bookingFares().forEach((id,amount)->totals.merge(id,amount,BigDecimal::add));
+        return totals;
     }
     private List<RideStop> currentStops(Ride ride) {
         Set<UUID> confirmed=new HashSet<>();

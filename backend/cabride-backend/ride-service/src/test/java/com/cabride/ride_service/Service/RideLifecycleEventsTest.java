@@ -12,6 +12,14 @@ import java.util.*;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 class RideLifecycleEventsTest {
+    @Test void deliveryRequiresSuccessfulTransactionCommit() throws Exception {
+        var listener = RideLifecycleEvents.class
+                .getMethod("deliver", RideLifecycleEvents.Delivery.class)
+                .getAnnotation(org.springframework.transaction.event.TransactionalEventListener.class);
+        assertNotNull(listener);
+        assertEquals(org.springframework.transaction.event.TransactionPhase.AFTER_COMMIT, listener.phase());
+        assertFalse(listener.fallbackExecution());
+    }
     @Test void requestQueuesPrivateDeliveryWithoutSendingImmediately() {
         var publisher = mock(ApplicationEventPublisher.class);
         var messaging = mock(SimpMessagingTemplate.class);

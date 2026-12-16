@@ -14,6 +14,7 @@ import com.cabride.ride_service.Dto.Response.RouteInsertionResult;
 
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -24,12 +25,14 @@ import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RouteChangeProposalServiceImpl
         implements RouteChangeProposalService {
 
     private final RideLifecycleEvents lifecycleEvents;
+    private final com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     private final RideRepository rideRepository;
     private final RideStopRepository rideStopRepository;
     private final RideBookingRepository rideBookingRepository;
@@ -43,6 +46,9 @@ public class RouteChangeProposalServiceImpl
 
     @Value("${cabride.route-consent.expiry-minutes:5}")
     private long consentExpiryMinutes;
+
+    @Value("${cabride.route-consent.ongoing-activation-enabled:false}")
+    private boolean ongoingActivationEnabled;
 
     /**
      * Evaluates a proposed insertion and creates a consent proposal.
@@ -67,9 +73,10 @@ public class RouteChangeProposalServiceImpl
                         new EntityNotFoundException("Ride not found")
                 );
 
-        if (ride.getStatus() != RideStatus.ACCEPTED) {
+        boolean ongoing = ride.getStatus() == RideStatus.IN_PROGRESS;
+        if (ride.getStatus() != RideStatus.ACCEPTED && !ongoing) {
             throw new IllegalStateException(
-                    "Route proposals currently support ACCEPTED rides only"
+                    "Route proposals require an active ride"
             );
         }
 
@@ -94,8 +101,19 @@ public class RouteChangeProposalServiceImpl
 
         validateRequestingBooking(requestingBooking);
 
-        // Supersede any earlier proposal that has not been finalized.
-        supersedePendingProposals(ride);
+        // Serialize live proposals; do not replace a passenger's pending booking.
+        if (ongoing) {
+            if (requestingBooking.getStatus() != BookingStatus.PENDING_APPROVAL
+                    || !Boolean.TRUE.equals(requestingBooking.getDeferredSeatReservation())) {
+                throw new IllegalStateException("Live proposals require a new pending booking");
+            }
+            if (!proposalRepository.findByRideIdAndStatusIn(ride.getId(),
+                    List.of(RouteChangeProposalStatus.PENDING)).isEmpty()) {
+                throw new IllegalStateException("An ongoing route proposal is already pending");
+            }
+        } else {
+            supersedePendingProposals(ride);
+        }
 
         RouteInsertionRequest insertionRequest = new RouteInsertionRequest();
         insertionRequest.setRideId(request.getRideId());
@@ -147,6 +165,26 @@ public class RouteChangeProposalServiceImpl
                 .map(impact -> impact.getBookingId())
                 .collect(Collectors.toSet());
 
+        // For live routes, require consent from every confirmed passenger with a
+        // remaining drop, even when the initial ETA estimate shows no delay.
+        if (ongoing) {
+            affectedBookingIds.addAll(remainingPassengerBookings(
+                    rideStopRepository.findByRideIdOrderBySequenceAsc(ride.getId()),
+                    requestingBooking.getId()));
+        }
+
+        log.info("[CONSENT-DIAG] proposal={} ride={} impacts={} affectedBookings={} extraDistanceMeters={} extraDurationSeconds={} pickupWaitSeconds={}",
+                proposal.getId(), ride.getId(), result.getPassengerImpacts().size(),
+                affectedBookingIds.size(), result.getAdditionalDistanceMeters(),
+                result.getAdditionalDurationSeconds(), result.getPickupWaitSeconds());
+        for (var impact : result.getPassengerImpacts()) {
+            log.info("[CONSENT-DIAG] booking={} pickupEtaOriginal={} pickupEtaProposed={} pickupDelay={} dropEtaOriginal={} dropEtaProposed={} dropDelay={} maxDelay={}",
+                    impact.getBookingId(), impact.getOriginalPickupEtaSeconds(),
+                    impact.getProposedPickupEtaSeconds(), impact.getPickupDelaySeconds(),
+                    impact.getOriginalDropEtaSeconds(), impact.getProposedDropEtaSeconds(),
+                    impact.getDropDelaySeconds(), impact.getMaximumDelaySeconds());
+        }
+
         createRequiredConsents(proposal, affectedBookingIds, ride);
         notifyProposal(Type.PROPOSAL_CREATED, proposal, ride);
 
@@ -155,14 +193,19 @@ public class RouteChangeProposalServiceImpl
                 PassengerConsentStatus.PENDING
         );
 
+        log.info("[CONSENT-DIAG] proposal={} requiredConsents={} autoApprovalEligible={}",
+                proposal.getId(), requiredConsents, requiredConsents == 0);
+
         // If nobody is affected, the proposal can be activated immediately.
-        if (requiredConsents == 0) {
+        if (requiredConsents == 0 && (!ongoing || ongoingActivationEnabled)) {
             activateProposal(proposal, ride);
         }
 
         return toResponse(
                 proposal,
-                requiredConsents == 0
+                ongoing && !ongoingActivationEnabled && requiredConsents == 0
+                        ? "Route proposal created. Ongoing activation is disabled."
+                        : requiredConsents == 0
                         ? "No existing passenger consent was required. Route activated."
                         : "Route proposal created. Waiting for passenger consent."
         );
@@ -217,8 +260,8 @@ public class RouteChangeProposalServiceImpl
         // Check the deadline directly before checking the passenger's response.
         // This ensures an expired proposal cannot accept consent, even if the
         // passenger has already responded or the consent record is not pending.
-        if (proposal.getExpiresAt() != null
-                && !LocalDateTime.now().isBefore(proposal.getExpiresAt())) {
+        if (proposal.getExpiresAt() == null
+                || !LocalDateTime.now().isBefore(proposal.getExpiresAt())) {
 
             proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
             proposalRepository.save(proposal);
@@ -307,6 +350,9 @@ public class RouteChangeProposalServiceImpl
         );
 
         if (pendingCount == 0) {
+            if (ride.getStatus() == RideStatus.IN_PROGRESS && !ongoingActivationEnabled) {
+                return toResponse(proposal, "All passengers approved. Ongoing activation is disabled.");
+            }
             boolean activated = activateProposal(proposal, ride);
 
             return toResponse(
@@ -395,7 +441,15 @@ public class RouteChangeProposalServiceImpl
             // Only officially confirmed passengers participate in consent.
             if (booking == null
                     || booking.getStatus() != BookingStatus.CONFIRMED) {
+                if (ride.getStatus() == RideStatus.IN_PROGRESS) {
+                    throw new IllegalStateException("Live consent requires a confirmed booking");
+                }
                 continue;
+            }
+            if (ride.getStatus() == RideStatus.IN_PROGRESS
+                    && (!Objects.equals(ride.getId(), booking.getRideId())
+                        || booking.getPassengerId() == null)) {
+                throw new IllegalStateException("Invalid live consent booking");
             }
 
             // The passenger requesting the new insertion is not an existing passenger.
@@ -425,10 +479,121 @@ public class RouteChangeProposalServiceImpl
      * Newly inserted stops are created from the approved snapshot.
      */
 
+    // Live activation is opt-in until database integration tests have passed.
+    static void validateActivationRideStatus(RideStatus status) {
+        validateActivationRideStatus(status, false);
+    }
+
+    static void validateActivationRideStatus(RideStatus status, boolean enabled) {
+        if (status == RideStatus.IN_PROGRESS) {
+            if (!enabled) throw new IllegalStateException("Ongoing route activation is disabled");
+            return;
+        }
+        if (status != RideStatus.ACCEPTED) {
+            throw new IllegalStateException("Route activation requires an accepted ride");
+        }
+    }
+
+    static Set<UUID> remainingPassengerBookings(List<RideStop> stops, UUID requestingBookingId) {
+        Set<UUID> required = new HashSet<>();
+        for (RideStop stop : stops) {
+            if (stop.getStopType() == StopType.DROP && !isFinished(stop.getStatus())
+                    && !Objects.equals(requestingBookingId, stop.getBookingId())) {
+                if (stop.getBookingId() == null) {
+                    throw new IllegalStateException("Remaining drop has no booking");
+                }
+                required.add(stop.getBookingId());
+            }
+        }
+        return required;
+    }
+
+    // Verify current passenger identities, not merely the number of approvals.
+    static void validateLiveConsentCoverage(UUID proposalId, UUID rideId,
+            Set<UUID> required, List<PassengerConsent> approvals,
+            Function<UUID, RideBooking> bookingLookup) {
+        for (UUID bookingId : required) {
+            RideBooking booking = bookingLookup.apply(bookingId);
+            if (booking == null || booking.getStatus() != BookingStatus.CONFIRMED
+                    || !Objects.equals(bookingId, booking.getId())
+                    || !Objects.equals(rideId, booking.getRideId())
+                    || booking.getPassengerId() == null) {
+                throw new IllegalStateException("Invalid current consent booking");
+            }
+            long matching = approvals.stream().filter(consent ->
+                    Objects.equals(bookingId, consent.getBookingId())
+                    && Objects.equals(proposalId, consent.getProposalId())
+                    && Objects.equals(booking.getPassengerId(), consent.getPassengerId())
+                    && consent.getStatus() == PassengerConsentStatus.APPROVED).count();
+            if (matching != 1) {
+                throw new IllegalStateException("Missing or duplicate current passenger approval");
+            }
+        }
+    }
+
+    private static boolean isFinished(StopStatus status) {
+        return status == StopStatus.COMPLETED || status == StopStatus.SKIPPED;
+    }
+
+    // Reject stale snapshots rather than rewriting executed route history.
+    static void validateFinishedStops(List<RideStop> current,
+                                      List<RouteChangeProposalStop> snapshots) {
+        Map<UUID, RideStop> byId = current.stream()
+                .collect(Collectors.toMap(RideStop::getId, Function.identity()));
+        Set<UUID> preserved = new HashSet<>();
+        for (RouteChangeProposalStop snapshot : snapshots) {
+            RideStop source = byId.get(snapshot.getSourceStopId());
+            if (source != null && isFinished(source.getStatus())) {
+                if (!preserved.add(source.getId())
+                        || source.getStatus() != snapshot.getStatus()
+                        || !Objects.equals(source.getSequence(), snapshot.getSequence())
+                        || !Objects.equals(source.getBookingId(), snapshot.getBookingId())
+                        || source.getStopType() != snapshot.getStopType()
+                        || !Objects.equals(source.getLatitude(), snapshot.getLatitude())
+                        || !Objects.equals(source.getLongitude(), snapshot.getLongitude())) {
+                    throw new IllegalStateException("Proposal modifies a finished route stop");
+                }
+            } else if (isFinished(snapshot.getStatus())) {
+                throw new IllegalStateException("Proposal introduces a finished route stop");
+            }
+        }
+        if (current.stream().anyMatch(stop -> isFinished(stop.getStatus())
+                && !preserved.contains(stop.getId()))) {
+            throw new IllegalStateException("Proposal removes a finished route stop");
+        }
+    }
+
+    // Consent must never authorize changing the identity or execution state of an existing stop.
+    static void validateExistingStopIdentity(List<RideStop> current,
+                                             List<RouteChangeProposalStop> snapshots) {
+        Map<UUID, RideStop> byId = current.stream()
+                .collect(Collectors.toMap(RideStop::getId, Function.identity()));
+        for (RouteChangeProposalStop snapshot : snapshots) {
+            if (snapshot.getSourceStopId() == null) {
+                if (snapshot.getStatus() != StopStatus.PENDING) {
+                    throw new IllegalStateException("New route stops must be pending");
+                }
+                continue;
+            }
+            RideStop source = byId.get(snapshot.getSourceStopId());
+            if (source == null || source.getStatus() != snapshot.getStatus()
+                    || source.getStopType() != snapshot.getStopType()
+                    || !Objects.equals(source.getBookingId(), snapshot.getBookingId())
+                    || !Objects.equals(source.getLatitude(), snapshot.getLatitude())
+                    || !Objects.equals(source.getLongitude(), snapshot.getLongitude())
+                    || (source.getStatus() == StopStatus.ARRIVED
+                        && !Objects.equals(source.getSequence(), snapshot.getSequence()))) {
+                throw new IllegalStateException("Proposal modifies an existing route stop");
+            }
+        }
+    }
+
     private boolean activateProposal(
             RouteChangeProposal proposal,
             Ride ride
     ) {
+        validateActivationRideStatus(ride.getStatus(), ongoingActivationEnabled);
+
         // Only pending proposals can change the active route.
         if (proposal.getStatus() != RouteChangeProposalStatus.PENDING) {
             return false;
@@ -468,6 +633,12 @@ public class RouteChangeProposalServiceImpl
             throw new IllegalStateException(
                     "Invalid proposed route version"
             );
+        }
+
+        // Recheck persisted consent before any route mutation.
+        if (consentRepository.findByProposalId(proposal.getId()).stream()
+                .anyMatch(consent -> consent.getStatus() != PassengerConsentStatus.APPROVED)) {
+            throw new IllegalStateException("All required passenger consents must be approved");
         }
 
         // Load the approved route snapshot in its intended stop order.
@@ -530,6 +701,29 @@ public class RouteChangeProposalServiceImpl
             }
         }
 
+        validateFinishedStops(currentStops, snapshots);
+        validateExistingStopIdentity(currentStops, snapshots);
+
+        // Revalidate the exact approved route under the ride lock.
+        if (ride.getStatus() == RideStatus.IN_PROGRESS) {
+            RideBooking liveBooking = rideBookingRepository.findById(proposal.getRequestingBookingId())
+                    .orElseThrow(() -> new IllegalStateException("Requesting booking not found"));
+            if (!Objects.equals(ride.getId(), liveBooking.getRideId())
+                    || liveBooking.getStatus() != BookingStatus.PENDING_APPROVAL
+                    || !Boolean.TRUE.equals(liveBooking.getDeferredSeatReservation())) {
+                throw new IllegalStateException("Invalid live requesting booking");
+            }
+            validateLiveConsentCoverage(proposal.getId(), ride.getId(),
+                    remainingPassengerBookings(currentStops, proposal.getRequestingBookingId()),
+                    consentRepository.findByProposalId(proposal.getId()),
+                    bookingId -> rideBookingRepository.findById(bookingId).orElse(null));
+            RouteInsertionResult live = routeInsertionService.revalidateApprovedRoute(
+                    ride.getId(), proposal.getRequestingBookingId(), snapshots);
+            if (live == null || !live.isFeasible()) {
+                throw new IllegalStateException(live == null ? "Live route validation unavailable" : live.getReason());
+            }
+        }
+
         // Validate pickup/drop-off ordering before modifying database records.
         List<RideStop> validationStops = snapshots.stream()
                 .map(snapshot -> RideStop.builder()
@@ -556,12 +750,14 @@ public class RouteChangeProposalServiceImpl
                 ));
 
         // Move existing sequence numbers temporarily to avoid unique-key collisions.
-        for (int i = 0; i < currentStops.size(); i++) {
-            currentStops.get(i).setSequence(-(i + 1));
+        List<RideStop> mutableStops = currentStops.stream()
+                .filter(stop -> !isFinished(stop.getStatus())).toList();
+        for (int i = 0; i < mutableStops.size(); i++) {
+            mutableStops.get(i).setSequence(-(i + 1));
         }
 
-        if (!currentStops.isEmpty()) {
-            rideStopRepository.saveAllAndFlush(currentStops);
+        if (!mutableStops.isEmpty()) {
+            rideStopRepository.saveAllAndFlush(mutableStops);
         }
 
         List<RideStop> activatedStops = new ArrayList<>();
@@ -583,6 +779,11 @@ public class RouteChangeProposalServiceImpl
                 stop = RideStop.builder()
                         .rideId(ride.getId())
                         .build();
+            }
+
+            // Finished records retain their original values and completion timestamps.
+            if (isFinished(stop.getStatus())) {
+                continue;
             }
 
             // Apply the approved snapshot values to the active stop.
@@ -646,6 +847,7 @@ public class RouteChangeProposalServiceImpl
         }
 
 
+        if (ride.getStatus() == RideStatus.IN_PROGRESS) fareLedger.replan(ride);
         lifecycleEvents.ride(Type.ROUTE_VERSION_CHANGED, ride);
         lifecycleEvents.ride(Type.FARE_UPDATED, ride);
         return true;
@@ -665,11 +867,37 @@ public class RouteChangeProposalServiceImpl
 
     @Override
     @Transactional
+    public RouteChangeProposalResponse cancelProposal(UUID proposalId, UUID passengerId) {
+        RouteChangeProposal initial = proposalRepository.findById(proposalId).orElseThrow();
+        Ride ride = rideRepository.findByIdForUpdate(initial.getRideId()).orElseThrow();
+        RouteChangeProposal proposal = proposalRepository.findByIdForUpdate(proposalId).orElseThrow();
+        RideBooking booking = rideBookingRepository.findById(proposal.getRequestingBookingId()).orElseThrow();
+        if (passengerId == null || !passengerId.equals(booking.getPassengerId())
+                || !Objects.equals(ride.getId(), booking.getRideId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Not the requesting passenger");
+        }
+        if (proposal.getStatus() != RouteChangeProposalStatus.PENDING) {
+            return toResponse(proposal, "Proposal is already closed.");
+        }
+        if (booking.getStatus() != BookingStatus.PENDING_APPROVAL) {
+            throw new IllegalStateException("Only pending bookings can be cancelled here");
+        }
+        boolean expired = proposal.getExpiresAt() == null
+                || !proposal.getExpiresAt().isAfter(LocalDateTime.now());
+        proposal.setStatus(expired ? RouteChangeProposalStatus.EXPIRED : RouteChangeProposalStatus.REJECTED);
+        proposalRepository.save(proposal);
+        releasePendingBooking(proposal, expired ? RideRequestStatus.EXPIRED : RideRequestStatus.CANCELLED);
+        notifyProposal(expired ? Type.PROPOSAL_EXPIRED : Type.PROPOSAL_REJECTED, proposal, ride);
+        return toResponse(proposal, expired ? "Consent deadline has expired." : "Proposal cancelled.");
+    }
+
+    @Override
+    @Transactional
     public void expireProposal(UUID rideId, UUID proposalId) {
         Ride ride = rideRepository.findByIdForUpdate(rideId).orElseThrow();
         RouteChangeProposal proposal = proposalRepository.findByIdForUpdate(proposalId).orElseThrow();
         if (!rideId.equals(proposal.getRideId()) || proposal.getStatus() != RouteChangeProposalStatus.PENDING
-                || proposal.getExpiresAt() == null || proposal.getExpiresAt().isAfter(LocalDateTime.now())) return;
+                || (proposal.getExpiresAt() != null && proposal.getExpiresAt().isAfter(LocalDateTime.now()))) return;
         proposal.setStatus(RouteChangeProposalStatus.EXPIRED);
         proposalRepository.save(proposal);
         releasePendingBooking(proposal, RideRequestStatus.EXPIRED);
@@ -758,11 +986,15 @@ public class RouteChangeProposalServiceImpl
                 ));
 
         // Restore the seat previously reserved by this booking.
-        ride.setAvailableSeats(ride.getAvailableSeats() + 1);
-        rideRepository.save(ride);
+        if (RemainingRouteCapacityValidator.consumesLegacySeat(booking.getDeferredSeatReservation())) {
+            ride.setAvailableSeats(Math.addExact(ride.getAvailableSeats(), 1));
+            rideRepository.save(ride);
+        }
 
-        booking.setStatus(BookingStatus.REJECTED);
+        booking.setStatus(requestStatus == RideRequestStatus.CANCELLED
+                ? BookingStatus.CANCELLED : BookingStatus.REJECTED);
         rideBookingRepository.save(booking);
+        lifecycleEvents.booking(Type.BOOKING_CANCELLED, ride, booking);
 
         RideRequest request = rideRequestRepository
                 .findById(booking.getRideRequestId())

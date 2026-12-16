@@ -2,6 +2,7 @@ package com.cabride.ride_service.Dto.Response;
 
 
 import com.cabride.ride_service.Enums.RideRequestStatus;
+import com.cabride.ride_service.Enums.RideType;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -22,6 +23,7 @@ public class RideRequestResponse {
     private Double destinationLon;
 
     private RideRequestStatus status;
+    private RideType rideType;
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

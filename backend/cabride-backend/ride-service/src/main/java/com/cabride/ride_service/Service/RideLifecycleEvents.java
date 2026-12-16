@@ -13,6 +13,7 @@ import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.event.TransactionPhase;
 import java.util.*;
 import java.time.Instant;
 
@@ -45,7 +46,7 @@ public class RideLifecycleEvents {
     private void emit(Type type, UUID ride, UUID request, UUID booking, Set<UUID> passengers, UUID driver) {
         publisher.publishEvent(new Delivery(new RideLifecycleEvent(UUID.randomUUID(), type, ride, request, booking, System.currentTimeMillis()), Set.copyOf(passengers), driver));
     }
-    @TransactionalEventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = false)
     public void deliver(Delivery delivery) {
         Set<UUID> recipients = new HashSet<>(delivery.passengers());
         try {

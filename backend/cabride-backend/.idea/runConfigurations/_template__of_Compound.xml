@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="true" type="CompoundRunConfigurationType">
+    <toRun name="api-gateway" type="Application" />
+    <toRun name="application" type="Application" />
+    <toRun name="auth" type="Application" />
+    <toRun name="driver" type="Application" />
+    <toRun name="ride" type="Application" />
+    <toRun name="user" type="Application" />
+    <method v="2" />
+  </configuration>
+</component>

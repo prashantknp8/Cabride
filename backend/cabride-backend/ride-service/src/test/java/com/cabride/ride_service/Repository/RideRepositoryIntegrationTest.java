@@ -201,4 +201,45 @@ public class RideRepositoryIntegrationTest {
     }
 
 
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    @Test
+    void driverGuardSerializesIndependentTransactions() throws Exception {
+        String driverId = UUID.randomUUID().toString();
+        var acquired = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var secondStarted = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        try {
+            var first = executor.submit(() -> tx.executeWithoutResult(status -> {
+                rideRequestRepository.lockDriverAssignment(driverId);
+                acquired.countDown();
+                try {
+                    if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting to release guard");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }));
+            assertTrue(acquired.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            var second = executor.submit(() -> tx.executeWithoutResult(status -> {
+                secondStarted.countDown();
+                rideRequestRepository.lockDriverAssignment(driverId);
+            }));
+            assertTrue(secondStarted.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> second.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
+            release.countDown();
+            first.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
 }

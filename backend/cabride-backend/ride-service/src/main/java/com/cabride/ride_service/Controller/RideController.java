@@ -19,6 +19,19 @@ public class RideController {
     private final RideService rideService;
     private final DriverClient driverClient;
 
+    @PostMapping("/{rideId}/cancel")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('DRIVER')")
+    public ResponseEntity<ApiResponse> cancelRide(@PathVariable UUID rideId,
+            @RequestHeader("Authorization") String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new IllegalArgumentException("Missing or invalid Bearer token");
+        }
+        String token = authorization.substring(7);
+        DriverResponse driver = driverClient.getMyDriverProfile(token);
+        rideService.cancelRide(rideId, driver.getId(), token);
+        return ResponseEntity.ok(new ApiResponse("Ride cancelled successfully"));
+    }
+
     // driver jwt
     @PostMapping("/{rideId}/start")
     @org.springframework.security.access.prepost.PreAuthorize("hasRole(\'DRIVER\')")

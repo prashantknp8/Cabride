@@ -79,18 +79,20 @@ public class RideQueryController {
     @GetMapping("/api/ride-requests/{requestId}/matches")
     @PreAuthorize("hasRole('CUSTOMER')")
     public List<MatchRideResponse> matches(@PathVariable UUID requestId, Authentication auth) {
-        if (requests.findByIdAndPassengerId(requestId, UUID.fromString(auth.getName())).isEmpty()) throw RideAccessService.denied();
-        // Ongoing rides are not bookable until the on-trip insertion phase is implemented.
-        return matching.findMatchingRides(new MatchRideRequest(requestId)).stream()
-                .filter(r -> r.getRideStatus() == RideStatus.ACCEPTED).toList();
+        var request = requests.findByIdAndPassengerId(requestId, UUID.fromString(auth.getName())).orElseThrow(RideAccessService::denied);
+        if (request.getRideType() != RideType.SHARED || request.getStatus() != RideRequestStatus.REQUESTED) return List.of();
+        // Discovery only: ongoing rides are still not bookable.
+        return matching.findMatchingRides(new MatchRideRequest(requestId));
     }
-    public record IncomingRequest(UUID id, Double pickupLat, Double pickupLon, Double destinationLat, Double destinationLon) {}
+    public record IncomingRequest(UUID id, Double pickupLat, Double pickupLon, Double destinationLat, Double destinationLon, RideType rideType) {}
     @GetMapping("/api/ride-requests/incoming")
     @PreAuthorize("hasRole('DRIVER')")
     public List<IncomingRequest> incoming(Authentication auth, @RequestHeader("Authorization") String token) {
-        access.driverId(auth, token);
+        UUID driverId = access.driverId(auth, token);
+        if (rides.existsByDriverIdAndStatusIn(driverId, List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS))
+                || requests.existsByAcceptedDriverIdAndStatus(driverId, RideRequestStatus.DRIVER_ACCEPTED)) return List.of();
         return requests.findByStatus(RideRequestStatus.REQUESTED).stream().limit(100)
-                .map(r -> new IncomingRequest(r.getId(), r.getPickupLat(), r.getPickupLon(), r.getDestinationLat(), r.getDestinationLon())).toList();
+                .map(r -> new IncomingRequest(r.getId(), r.getPickupLat(), r.getPickupLon(), r.getDestinationLat(), r.getDestinationLon(), r.getRideType())).toList();
     }
     @GetMapping("/api/route-change-proposals/pending")
     @PreAuthorize("hasRole('CUSTOMER')")

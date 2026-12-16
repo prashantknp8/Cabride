@@ -42,6 +42,9 @@ class RideMatchingServiceImplTest {
     @Mock
     private RideBookingRepository rideBookingRepository;
 
+    @Mock
+    private com.cabride.ride_service.Service.RouteInsertionService routeInsertionService;
+
     @InjectMocks
     private RideMatchingServiceImpl rideMatchingService;
 
@@ -415,4 +418,35 @@ class RideMatchingServiceImplTest {
         assertTrue(returnedRideIds.contains(secondRideId));
     }
 
+    @Test
+    void liveMatchingUsesFeasibilityEvenWithZeroUnreservedSeats() {
+        RideRequest request = createRideRequest();
+        Ride live = createRide(UUID.randomUUID());
+        live.setStatus(RideStatus.IN_PROGRESS);
+        live.setAvailableSeats(0);
+        live.setPickupLatitude(null);
+        mockValidRequest(request, List.of());
+        when(rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS))
+                .thenReturn(List.of(live));
+        when(routeInsertionService.evaluateInsertion(any())).thenReturn(
+                new com.cabride.ride_service.Dto.Response.RouteInsertionResult(true, "ok", 0, 0, List.of(), 0, 1));
+        assertEquals(live.getId(), rideMatchingService.findMatchingRides(new MatchRideRequest(requestId)).get(0).getRideId());
+        verify(routeInsertionService).evaluateInsertion(argThat(r -> r.getRideId().equals(live.getId())
+                && r.getPickupLatitude() == request.getPickupLat() && r.getDropLongitude() == request.getDestinationLon()));
+    }
+
+    @Test
+    void liveMatchingExcludesInfeasibleRoutesAndPreservesAcceptedMatches() {
+        RideRequest request = createRideRequest();
+        Ride accepted = createRide(UUID.randomUUID());
+        Ride live = createRide(UUID.randomUUID());
+        live.setStatus(RideStatus.IN_PROGRESS);
+        mockValidRequest(request, List.of(accepted));
+        when(rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS))
+                .thenReturn(List.of(live));
+        when(routeInsertionService.evaluateInsertion(any())).thenReturn(
+                new com.cabride.ride_service.Dto.Response.RouteInsertionResult(false, "Fresh live route context is required", 0, 0, List.of(), -1, -1));
+        assertEquals(List.of(accepted.getId()), rideMatchingService.findMatchingRides(new MatchRideRequest(requestId))
+                .stream().map(MatchRideResponse::getRideId).toList());
+    }
 }

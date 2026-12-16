@@ -188,7 +188,8 @@ public class RideStopServiceImpl implements RideStopService {
                 rideBookingRepository.save(activeBooking);
                 lifecycleEvents.booking(Type.BOOKING_COMPLETED, ride, activeBooking);
                 lifecycleEvents.booking(Type.FARE_UPDATED, ride, activeBooking);
-                if (ride.getRideType() == RideType.SHARED) {
+                if (ride.getRideType() == RideType.SHARED
+                        && RemainingRouteCapacityValidator.consumesLegacySeat(activeBooking.getDeferredSeatReservation())) {
                     ride.setAvailableSeats(Math.addExact(ride.getAvailableSeats(), 1));
                     rideRepository.save(ride);
                 }

@@ -43,6 +43,16 @@ class RouteInsertionServiceImplTest {
 
 
     @Test
+    void onboardDropRequiresCompletedPickupEvidence() {
+        UUID booking = UUID.randomUUID();
+        RideStop drop = createStop(booking, StopType.DROP);
+        assertTrue(RouteOrderValidator.isPickupBeforeDrop(List.of(drop), java.util.Set.of(booking)));
+        assertFalse(RouteOrderValidator.isPickupBeforeDrop(List.of(drop)));
+        assertFalse(RouteOrderValidator.isPickupBeforeDrop(List.of(drop, drop), java.util.Set.of(booking)));
+        assertFalse(RouteOrderValidator.isPickupBeforeDrop(List.of(createStop(booking, StopType.PICKUP), drop), java.util.Set.of(booking)));
+    }
+
+    @Test
     void validateStopOrder_shouldReturnFeasibleForValidSequence() {
         UUID bookingId = UUID.randomUUID();
 
@@ -249,6 +259,19 @@ class RouteInsertionServiceImplTest {
     }
 
 
+
+    @Test
+    void poolingDiagnosticsPreserveThresholds() {
+        org.springframework.test.util.ReflectionTestUtils.setField(routeInsertionService, "maxPickupWaitSeconds", 300.0);
+        org.springframework.test.util.ReflectionTestUtils.setField(routeInsertionService, "maxPassengerDelaySeconds", 300.0);
+        org.springframework.test.util.ReflectionTestUtils.setField(routeInsertionService, "maxRouteDetourPercentage", 0.15);
+        assertNull(routeInsertionService.poolingRejection(150, 1000, 300, List.of()));
+        assertEquals("pickup_wait", routeInsertionService.poolingRejection(0, 1000, 301, List.of()));
+        assertEquals("route_detour", routeInsertionService.poolingRejection(151, 1000, 0, List.of()));
+        assertEquals("invalid_metrics", routeInsertionService.poolingRejection(Double.NaN, 1000, 0, List.of()));
+        var impact = new com.cabride.ride_service.Dto.Response.PassengerDetourResult(UUID.randomUUID(), 0, 0, 0, 0, 301, 301, 301);
+        assertEquals("passenger_delay", routeInsertionService.poolingRejection(0, 1000, 0, List.of(impact)));
+    }
 
     private RideStop createStop(UUID bookingId, StopType stopType) {
         RideStop stop = new RideStop();

@@ -45,6 +45,37 @@ class RideServiceImplTest {
     @InjectMocks
     private RideServiceImpl rideService;
 
+    @Mock private com.cabride.ride_service.Repository.RideRequestRepository rideRequestRepository;
+    @Mock private com.cabride.ride_service.Repository.RouteChangeProposalRepository proposalRepository;
+    @Mock private com.cabride.ride_service.Repository.PassengerConsentRepository consentRepository;
+
+    @Test
+    void cancelRide_preservesDriverWithAnotherActiveRide() {
+        UUID id = UUID.randomUUID(), driver = UUID.randomUUID(), requestId = UUID.randomUUID();
+        Ride ride = Ride.builder().id(id).driverId(driver).status(RideStatus.ACCEPTED).build();
+        RideBooking booking = RideBooking.builder().rideRequestId(requestId).status(BookingStatus.CONFIRMED).build();
+        var request = com.cabride.ride_service.Entity.RideRequest.builder().id(requestId)
+                .status(com.cabride.ride_service.Enums.RideRequestStatus.MATCHED).build();
+        when(rideRepository.findByIdForUpdate(id)).thenReturn(Optional.of(ride));
+        when(rideBookingRepository.findByRideId(id)).thenReturn(List.of(booking));
+        when(rideRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(rideRepository.existsByDriverIdAndStatusIn(driver, List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS))).thenReturn(true);
+        rideService.cancelRide(id, driver, "token");
+        assertEquals(RideStatus.CANCELLED, ride.getStatus());
+        assertEquals(BookingStatus.CANCELLED, booking.getStatus());
+        assertEquals(com.cabride.ride_service.Enums.RideRequestStatus.CANCELLED, request.getStatus());
+        verifyNoInteractions(driverClient);
+    }
+
+    @Test
+    void cancelRide_rejectsInProgressRide() {
+        UUID id = UUID.randomUUID(), driver = UUID.randomUUID();
+        Ride ride = Ride.builder().id(id).driverId(driver).status(RideStatus.IN_PROGRESS).build();
+        when(rideRepository.findByIdForUpdate(id)).thenReturn(Optional.of(ride));
+        assertThrows(InvalidRideStatusException.class, () -> rideService.cancelRide(id, driver, "token"));
+        verifyNoInteractions(driverClient, rideBookingRepository);
+    }
+
     @Test
     void startRide_shouldChangeStatusToInProgress() {
 

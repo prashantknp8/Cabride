@@ -45,6 +45,7 @@ class RouteChangeProposalServiceImplTest {
     @Mock private RideBooking booking;
 
     @Mock private com.cabride.ride_service.Service.RideLifecycleEvents lifecycleEvents;
+    @org.mockito.Mock com.cabride.ride_service.Pricing.RideFareLedger fareLedger;
     @InjectMocks
     private RouteChangeProposalServiceImpl proposalService;
 
@@ -71,19 +72,19 @@ class RouteChangeProposalServiceImplTest {
         consent = mock(PassengerConsent.class);
 
         // Common proposal and ride lookup stubs.
-        when(proposal.getRideId()).thenReturn(rideId);
-        when(proposal.getStatus())
+        lenient().when(proposal.getRideId()).thenReturn(rideId);
+        lenient().when(proposal.getStatus())
                 .thenReturn(RouteChangeProposalStatus.PENDING);
-        when(proposal.getExpiresAt())
+        lenient().when(proposal.getExpiresAt())
                 .thenReturn(LocalDateTime.now().plusMinutes(5));
 
-        when(proposalRepository.findById(proposalId))
+        lenient().when(proposalRepository.findById(proposalId))
                 .thenReturn(Optional.of(proposal));
 
-        when(proposalRepository.findByIdForUpdate(proposalId))
+        lenient().when(proposalRepository.findByIdForUpdate(proposalId))
                 .thenReturn(Optional.of(proposal));
 
-        when(rideRepository.findByIdForUpdate(rideId))
+        lenient().when(rideRepository.findByIdForUpdate(rideId))
                 .thenReturn(Optional.of(ride));
 
     }
@@ -239,6 +240,7 @@ class RouteChangeProposalServiceImplTest {
 
     @Test
     void submitConsent_shouldActivateProposalAfterAllPassengersApprove() {
+        when(ride.getStatus()).thenReturn(RideStatus.ACCEPTED);
         UUID requestId = UUID.randomUUID();
         RideRequest request = mock(RideRequest.class);
         when(proposal.getRequestingBookingId()).thenReturn(bookingId);
@@ -298,6 +300,7 @@ class RouteChangeProposalServiceImplTest {
 
     @Test
     void submitConsent_shouldNotActivateWhenActiveStopsHaveChanged() {
+        when(ride.getStatus()).thenReturn(RideStatus.ACCEPTED);
         UUID existingBookingId = UUID.randomUUID();
 
         // Snapshot contains the original stop IDs.
@@ -399,6 +402,27 @@ class RouteChangeProposalServiceImplTest {
         // Verify that no proposal was persisted.
         verify(proposalRepository, never()).save(any());
     }
+    @Test
+    void activationSnapshotRejectsChangedStopCoordinates() {
+        UUID existing = UUID.randomUUID();
+        UUID pickup = UUID.randomUUID();
+        UUID drop = UUID.randomUUID();
+        var current = createCurrentStops(existing, pickup, drop);
+        var snapshots = createSnapshots(existing, pickup, drop);
+        snapshots.get(0).setLatitude(27.0);
+        assertThrows(IllegalStateException.class, () ->
+                RouteChangeProposalServiceImpl.validateExistingStopIdentity(current, snapshots));
+    }
+
+    @Test
+    void activationSnapshotAcceptsUnchangedStops() {
+        UUID existing = UUID.randomUUID();
+        UUID pickup = UUID.randomUUID();
+        UUID drop = UUID.randomUUID();
+        RouteChangeProposalServiceImpl.validateExistingStopIdentity(
+                createCurrentStops(existing, pickup, drop), createSnapshots(existing, pickup, drop));
+    }
+
     private List<RideStop> createCurrentStops(
             UUID bookingId,
             UUID pickupStopId,

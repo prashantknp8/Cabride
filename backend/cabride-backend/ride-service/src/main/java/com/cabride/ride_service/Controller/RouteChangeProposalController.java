@@ -65,6 +65,14 @@ public class RouteChangeProposalController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/{proposalId}/cancel")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<RouteChangeProposalResponse> cancelProposal(
+            @PathVariable UUID proposalId, Principal principal) {
+        return ResponseEntity.ok(proposalService.cancelProposal(
+                proposalId, UUID.fromString(principal.getName())));
+    }
+
     /**
      * Retrieves the current state of a route-change proposal.
      */

@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
 
 /**
  * Validates pickup and drop-off ordering for every booking in a route.
@@ -21,6 +22,10 @@ public final class RouteOrderValidator {
 
     public static boolean isPickupBeforeDrop(List<RideStop> orderedStops) {
 
+        return isPickupBeforeDrop(orderedStops, Set.of());
+    }
+
+    public static boolean isPickupBeforeDrop(List<RideStop> orderedStops, Set<UUID> onboard) {
         if (orderedStops == null || orderedStops.isEmpty()) {
             return false;
         }
@@ -54,6 +59,10 @@ public final class RouteOrderValidator {
                     return false;
                 }
             }
+        }
+
+        for (UUID bookingId : onboard) {
+            if (pickupPositions.putIfAbsent(bookingId, -1) != null) return false;
         }
 
         // Every booking must have exactly one pickup and one drop-off.

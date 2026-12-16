@@ -2,6 +2,7 @@ package com.cabride.ride_service.Entity;
 
 
 import com.cabride.ride_service.Enums.RideRequestStatus;
+import com.cabride.ride_service.Enums.RideType;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -47,6 +48,15 @@ public class RideRequest {
     private Double destinationLon;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "ride_type", length = 16)
+    @Builder.Default
+    private RideType rideType = RideType.SOLO;
+
+    public RideType getRideType() {
+        return rideType == null ? RideType.SOLO : rideType;
+    }
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private RideRequestStatus status;
 
@@ -62,6 +72,7 @@ public class RideRequest {
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
+        if (rideType == null) rideType = RideType.SOLO;
 
         if (status == null) {
             status = RideRequestStatus.REQUESTED;

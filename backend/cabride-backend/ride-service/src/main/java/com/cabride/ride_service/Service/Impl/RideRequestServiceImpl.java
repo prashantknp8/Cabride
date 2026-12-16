@@ -25,6 +25,7 @@ import com.cabride.ride_service.Service.RouteChangeProposalService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.util.List;
 import java.util.Objects;
@@ -54,6 +55,7 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .pickupLon(request.getPickupLon())
                 .destinationLat(request.getDestinationLat())
                 .destinationLon(request.getDestinationLon())
+                .rideType(request.getRideType() == null ? RideType.SOLO : request.getRideType())
                 .status(RideRequestStatus.REQUESTED)
                 .build();
 
@@ -83,7 +85,7 @@ public class RideRequestServiceImpl implements RideRequestService {
 
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RideRequestResponse acceptRequest(UUID requestId, String token) {
         RideRequest rideRequest = rideRequestRepository
                 .findByIdAndStatus(
@@ -102,6 +104,12 @@ public class RideRequestServiceImpl implements RideRequestService {
             );
         }
 
+        rideRequestRepository.lockDriverAssignment(driver.getId().toString());
+        requireNoActiveRide(driver.getId());
+        if (rideRequestRepository.existsByAcceptedDriverIdAndStatus(driver.getId(), RideRequestStatus.DRIVER_ACCEPTED)) {
+            throw new IllegalStateException("Driver already has a request awaiting confirmation");
+        }
+
         // Reserve the driver before assigning the request
         driverClient.reserveDriver(driver.getId(), token);
 
@@ -117,7 +125,7 @@ public class RideRequestServiceImpl implements RideRequestService {
 
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public RideRequestResponse confirmRequest(
             UUID requestId,
             UUID passengerId,
@@ -139,6 +147,9 @@ public class RideRequestServiceImpl implements RideRequestService {
             );
         }
 
+        rideRequestRepository.lockDriverAssignment(request.getAcceptedDriverId().toString());
+        requireNoActiveRide(request.getAcceptedDriverId());
+
         DriverResponse driver = driverClient.getDriverById(
                 request.getAcceptedDriverId(),
                 token
@@ -155,7 +166,7 @@ public class RideRequestServiceImpl implements RideRequestService {
 
         Ride ride = Ride.builder()
                 .driverId(request.getAcceptedDriverId())
-                .rideType(RideType.SOLO)
+                .rideType(request.getRideType())
                 .status(RideStatus.ACCEPTED)
                 .pickupLatitude(request.getPickupLat())
                 .pickupLongitude(request.getPickupLon())
@@ -232,23 +243,34 @@ public class RideRequestServiceImpl implements RideRequestService {
             );
         }
 
+        if (request.getRideType() != RideType.SHARED) {
+            throw new IllegalStateException("Only shared requests can join a shared ride");
+        }
+
         if (ride.getRideType() != RideType.SHARED
-                || ride.getStatus() != RideStatus.ACCEPTED) {
+                || (ride.getStatus() != RideStatus.ACCEPTED && ride.getStatus() != RideStatus.IN_PROGRESS)) {
             throw new IllegalStateException(
                     "Selected ride is not an available shared ride"
             );
         }
 
+        boolean ongoing = ride.getStatus() == RideStatus.IN_PROGRESS;
         if (ride.getAvailableSeats() == null
-                || ride.getAvailableSeats() <= 0) {
+                || ride.getAvailableSeats() < 0 || (!ongoing && ride.getAvailableSeats() == 0)) {
             throw new IllegalStateException(
                     "No seats available in this ride"
             );
         }
 
-        // Reserve the seat immediately, including while consent is pending.
-        ride.setAvailableSeats(ride.getAvailableSeats() - 1);
-        rideRepository.save(ride);
+        // Accepted rides reserve immediately; ongoing proposals defer legacy inventory deduction.
+        if (rideBookingRepository.existsByRideIdAndPassengerIdAndStatusIn(rideId, passengerId,
+                List.of(BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL))) {
+            throw new IllegalStateException("Passenger already has an active booking on this ride");
+        }
+        if (!ongoing) {
+            ride.setAvailableSeats(ride.getAvailableSeats() - 1);
+            rideRepository.save(ride);
+        }
 
         RideBooking booking = RideBooking.builder()
                 .rideId(ride.getId())
@@ -258,6 +280,7 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .pickupLon(request.getPickupLon())
                 .dropLat(request.getDestinationLat())
                 .dropLon(request.getDestinationLon())
+                .deferredSeatReservation(ongoing)
                 .status(BookingStatus.PENDING_APPROVAL)
                 .build();
 
@@ -290,6 +313,12 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .toList();
     }
 
+    private void requireNoActiveRide(UUID driverId) {
+        if (rideRepository.existsByDriverIdAndStatusIn(driverId, List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS))) {
+            throw new IllegalStateException("Driver already has an active ride");
+        }
+    }
+
     private RideRequestResponse mapToResponse(RideRequest request) {
         return RideRequestResponse.builder()
                 .id(request.getId())
@@ -299,6 +328,7 @@ public class RideRequestServiceImpl implements RideRequestService {
                 .destinationLat(request.getDestinationLat())
                 .destinationLon(request.getDestinationLon())
                 .status(request.getStatus())
+                .rideType(request.getRideType())
                 .createdAt(request.getCreatedAt())
                 .updatedAt(request.getUpdatedAt())
                 .build();

@@ -45,6 +45,25 @@ public class RideFareLedger {
         }
     }
 
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void replan(Ride ride) {
+        var rows=segments.findByRideId(ride.getId());
+        if(rows.isEmpty()) throw new IllegalStateException("Fare ledger unavailable");
+        var plan=pricing.remaining(stops.findByRideIdOrderBySequenceAsc(ride.getId()),routing,rate);
+        var unsettled=rows.stream().filter(r->r.getSettledAt()==null).toList();
+        segments.deleteAll(unsettled);
+        segments.flush();
+        for(var leg:plan.quote().segments()) {
+            var row=new RideFareSegment();
+            row.setRideId(ride.getId()); row.setRouteVersion(ride.getRouteVersion());
+            row.setFromStopId(plan.stops().get(leg.index()).getId());
+            row.setToStopId(plan.stops().get(leg.index()+1).getId());
+            row.setDistanceMeters(leg.distanceMeters()); row.setCost(leg.cost());
+            leg.allocations().forEach((id,amount)->row.getAllocations().put(id.toString(),amount));
+            segments.save(row);
+        }
+    }
+
     /** Settle the incoming leg once, before completing the destination stop. */
     @Transactional(propagation=Propagation.MANDATORY)
     public void settle(Ride ride, RideStop stop) {

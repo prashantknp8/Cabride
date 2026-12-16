@@ -65,6 +65,9 @@ public class RideBooking {
     @Column(nullable = false)
     private BookingStatus status;
 
+    // Null for legacy bookings, which reserved a seat immediately.
+    private Boolean deferredSeatReservation;
+
     @Column(precision = 10, scale = 2)
     private BigDecimal fare;
 

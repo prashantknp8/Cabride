@@ -8,7 +8,7 @@ import com.cabride.ride_service.Enums.*;
 import com.cabride.ride_service.Enums.StopType;
 import com.cabride.ride_service.Exception.InvalidRideStatusException;
 import com.cabride.ride_service.Exception.ResourceNotFoundException;
-import com.cabride.ride_service.Repository.RideBookingRepository;
+import com.cabride.ride_service.Repository.*;
 import com.cabride.ride_service.Repository.RideRepository;
 import com.cabride.ride_service.Repository.RideStopRepository;
 import com.cabride.ride_service.Service.RideService;
@@ -29,6 +29,64 @@ public class RideServiceImpl implements RideService {
     private final RideStopRepository rideStopRepository;
     private final RideBookingRepository rideBookingRepository;
 
+
+    private final RideRequestRepository rideRequestRepository;
+    private final RouteChangeProposalRepository proposalRepository;
+    private final PassengerConsentRepository consentRepository;
+
+    @Override
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void cancelRide(UUID rideId, UUID driverId, String token) {
+        rideRequestRepository.lockDriverAssignment(driverId.toString());
+        Ride ride = rideRepository.findByIdForUpdate(rideId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ride not found"));
+        if (!driverId.equals(ride.getDriverId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Not the assigned driver");
+        }
+        if (ride.getStatus() != RideStatus.ACCEPTED) {
+            throw new InvalidRideStatusException("Only accepted rides can be cancelled");
+        }
+        List<RideBooking> bookings = rideBookingRepository.findByRideId(rideId);
+        List<RideStop> stops = rideStopRepository.findByRideIdOrderBySequenceAsc(rideId);
+        if (stops.stream().anyMatch(s -> s.getStatus() == StopStatus.COMPLETED || s.getStatus() == StopStatus.ARRIVED)
+                || bookings.stream().anyMatch(b -> b.getStatus() == BookingStatus.COMPLETED)) {
+            throw new InvalidRideStatusException("Ride already has passenger journey progress");
+        }
+        lifecycleEvents.ride(Type.RIDE_CANCELLED, ride);
+        for (RouteChangeProposal proposal : proposalRepository.findByRideIdAndStatusIn(rideId, List.of(RouteChangeProposalStatus.PENDING))) {
+            proposal.setStatus(RouteChangeProposalStatus.SUPERSEDED);
+            proposalRepository.save(proposal);
+            Set<UUID> recipients = new HashSet<>();
+            for (PassengerConsent consent : consentRepository.findByProposalId(proposal.getId())) {
+                recipients.add(consent.getPassengerId());
+            }
+            lifecycleEvents.proposal(Type.PROPOSAL_SUPERSEDED, ride, proposal, recipients, true);
+        }
+        for (RideBooking booking : bookings) {
+            if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REJECTED) continue;
+            booking.setStatus(BookingStatus.CANCELLED);
+            rideBookingRepository.save(booking);
+            RideRequest request = rideRequestRepository.findById(booking.getRideRequestId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Associated request not found"));
+            request.setStatus(RideRequestStatus.CANCELLED);
+            rideRequestRepository.save(request);
+            lifecycleEvents.booking(Type.BOOKING_CANCELLED, ride, booking);
+        }
+        for (RideStop stop : stops) {
+            if (stop.getStatus() == StopStatus.PENDING) stop.setStatus(StopStatus.SKIPPED);
+        }
+        rideStopRepository.saveAll(stops);
+        ride.setStatus(RideStatus.CANCELLED);
+        rideRepository.saveAndFlush(ride);
+        if (!rideRepository.existsByDriverIdAndStatusIn(driverId, List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS))
+                && !rideRequestRepository.existsByAcceptedDriverIdAndStatus(driverId, RideRequestStatus.DRIVER_ACCEPTED)) {
+            var driver = driverClient.getMyDriverProfile(token);
+            if ("RESERVED".equals(driver.getStatus())) driverClient.releaseDriver(driverId, token);
+            else if (!"AVAILABLE".equals(driver.getStatus())) {
+                throw new InvalidRideStatusException("Unexpected driver status; cancellation requires reconciliation");
+            }
+        }
+    }
 
     @Override
     @Transactional
@@ -92,8 +150,9 @@ public class RideServiceImpl implements RideService {
 
         for (RideBooking booking : bookings) {
 
-            // Cancelled bookings do not block ride completion.
-            if (booking.getStatus() == BookingStatus.CANCELLED) {
+            // Terminal unsuccessful bookings have no active passenger journey.
+            if (booking.getStatus() == BookingStatus.CANCELLED
+                    || booking.getStatus() == BookingStatus.REJECTED) {
                 continue;
             }
 

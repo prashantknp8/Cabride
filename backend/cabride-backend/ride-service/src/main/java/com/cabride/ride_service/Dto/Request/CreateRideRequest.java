@@ -30,6 +30,8 @@ public class CreateRideRequest {
         @DecimalMax("180.0")
         private Double destinationLon;
 
+        private RideType rideType = RideType.SOLO;
+
 
 }
 
