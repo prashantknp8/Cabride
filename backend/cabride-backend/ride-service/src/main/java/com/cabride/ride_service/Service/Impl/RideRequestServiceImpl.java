@@ -107,7 +107,7 @@ public class RideRequestServiceImpl implements RideRequestService {
         rideRequestRepository.lockDriverAssignment(driver.getId().toString());
         requireNoActiveRide(driver.getId());
         if (rideRequestRepository.existsByAcceptedDriverIdAndStatus(driver.getId(), RideRequestStatus.DRIVER_ACCEPTED)) {
-            throw new IllegalStateException("Driver already has a request awaiting confirmation");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Driver already has a request awaiting confirmation");
         }
 
         // Reserve the driver before assigning the request
@@ -244,7 +244,7 @@ public class RideRequestServiceImpl implements RideRequestService {
         }
 
         if (request.getRideType() != RideType.SHARED) {
-            throw new IllegalStateException("Only shared requests can join a shared ride");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Only shared requests can join a shared ride");
         }
 
         if (ride.getRideType() != RideType.SHARED
@@ -264,8 +264,9 @@ public class RideRequestServiceImpl implements RideRequestService {
 
         // Accepted rides reserve immediately; ongoing proposals defer legacy inventory deduction.
         if (rideBookingRepository.existsByRideIdAndPassengerIdAndStatusIn(rideId, passengerId,
-                List.of(BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL))) {
-            throw new IllegalStateException("Passenger already has an active booking on this ride");
+                List.of(BookingStatus.REQUESTED, BookingStatus.DRIVER_ACCEPTED, BookingStatus.PASSENGER_CONFIRMED,
+                        BookingStatus.CONFIRMED, BookingStatus.PENDING_APPROVAL))) {
+            throw new com.cabride.ride_service.Exception.RideConflictException("Passenger already has an active booking on this ride");
         }
         if (!ongoing) {
             ride.setAvailableSeats(ride.getAvailableSeats() - 1);
@@ -315,7 +316,7 @@ public class RideRequestServiceImpl implements RideRequestService {
 
     private void requireNoActiveRide(UUID driverId) {
         if (rideRepository.existsByDriverIdAndStatusIn(driverId, List.of(RideStatus.ACCEPTED, RideStatus.IN_PROGRESS))) {
-            throw new IllegalStateException("Driver already has an active ride");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Driver already has an active ride");
         }
     }
 

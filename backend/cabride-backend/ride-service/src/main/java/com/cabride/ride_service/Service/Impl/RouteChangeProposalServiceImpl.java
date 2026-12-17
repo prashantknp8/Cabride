@@ -109,7 +109,7 @@ public class RouteChangeProposalServiceImpl
             }
             if (!proposalRepository.findByRideIdAndStatusIn(ride.getId(),
                     List.of(RouteChangeProposalStatus.PENDING)).isEmpty()) {
-                throw new IllegalStateException("An ongoing route proposal is already pending");
+                throw new com.cabride.ride_service.Exception.RideConflictException("An ongoing route proposal is already pending");
             }
         } else {
             supersedePendingProposals(ride);
@@ -486,11 +486,11 @@ public class RouteChangeProposalServiceImpl
 
     static void validateActivationRideStatus(RideStatus status, boolean enabled) {
         if (status == RideStatus.IN_PROGRESS) {
-            if (!enabled) throw new IllegalStateException("Ongoing route activation is disabled");
+            if (!enabled) throw new com.cabride.ride_service.Exception.RideConflictException("Ongoing route activation is disabled");
             return;
         }
         if (status != RideStatus.ACCEPTED) {
-            throw new IllegalStateException("Route activation requires an accepted ride");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Route activation requires an accepted ride");
         }
     }
 
@@ -880,7 +880,7 @@ public class RouteChangeProposalServiceImpl
             return toResponse(proposal, "Proposal is already closed.");
         }
         if (booking.getStatus() != BookingStatus.PENDING_APPROVAL) {
-            throw new IllegalStateException("Only pending bookings can be cancelled here");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Only pending bookings can be cancelled here");
         }
         boolean expired = proposal.getExpiresAt() == null
                 || !proposal.getExpiresAt().isAfter(LocalDateTime.now());

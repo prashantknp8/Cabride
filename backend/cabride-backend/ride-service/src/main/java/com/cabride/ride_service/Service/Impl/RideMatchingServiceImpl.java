@@ -43,6 +43,10 @@ public class RideMatchingServiceImpl implements RideMatchingService {
     private final RideRequestRepository rideRequestRepository;
     private final RideBookingRepository rideBookingRepository;
     private final RouteInsertionService routeInsertionService;
+    private final com.cabride.ride_service.Repository.RouteChangeProposalRepository proposalRepository;
+
+    @org.springframework.beans.factory.annotation.Value("${cabride.route-consent.ongoing-activation-enabled:false}")
+    private boolean ongoingActivationEnabled;
 
     @Override
     @Transactional(readOnly = true)
@@ -58,6 +62,11 @@ public class RideMatchingServiceImpl implements RideMatchingService {
             throw new IllegalStateException(
                     "Only requested rides can be matched"
             );
+        }
+
+        if (rideRequest.getRideType() != RideType.SHARED
+                || rideBookingRepository.existsByRideRequestId(rideRequest.getId())) {
+            return List.of();
         }
 
         List<Ride> candidateRides = rideRepository.findByRideTypeAndStatusInAndAvailableSeatsGreaterThan(
@@ -178,16 +187,20 @@ public class RideMatchingServiceImpl implements RideMatchingService {
 
 // Convert ranked candidates into response objects.
         List<MatchRideResponse> matches = new ArrayList<>(rankedRides.stream()
+                .filter(ride -> feasible(ride, rideRequest))
                 .map(this::mapToResponse).toList());
 
         // Live rides use road-route feasibility, not their historical pickup or
         // unreserved seat count. A full vehicle may free a seat before pickup.
+        if (!ongoingActivationEnabled) return List.copyOf(matches);
         record LiveMatch(Ride ride, RouteInsertionResult result) {}
         List<LiveMatch> liveMatches = new ArrayList<>();
         for (Ride ride : rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS)) {
             if (ride.getStatus() != RideStatus.IN_PROGRESS || ride.getRideType() != RideType.SHARED
                     || excludedRideIds.contains(ride.getId()) || ride.getAvailableSeats() == null
                     || ride.getAvailableSeats() < 0) continue;
+            if (!proposalRepository.findByRideIdAndStatusIn(ride.getId(), List.of(
+                    com.cabride.ride_service.Enums.RouteChangeProposalStatus.PENDING)).isEmpty()) continue;
             // Temporary identity only; no booking or route is persisted.
             RouteInsertionResult result = routeInsertionService.evaluateInsertion(new RouteInsertionRequest(
                     ride.getId(), UUID.randomUUID(), rideRequest.getPickupLat(), rideRequest.getPickupLon(),
@@ -200,6 +213,13 @@ public class RideMatchingServiceImpl implements RideMatchingService {
         liveMatches.forEach(match -> matches.add(mapToResponse(match.ride())));
         return List.copyOf(matches);
 
+    }
+
+    private boolean feasible(Ride ride, RideRequest request) {
+        RouteInsertionResult result = routeInsertionService.evaluateInsertion(new RouteInsertionRequest(
+                ride.getId(), UUID.randomUUID(), request.getPickupLat(), request.getPickupLon(),
+                request.getDestinationLat(), request.getDestinationLon()));
+        return result != null && result.isFeasible();
     }
 
     /**

@@ -159,7 +159,7 @@ public class RideStopServiceImpl implements RideStopService {
                 .stream().filter(s -> s.getStatus() == StopStatus.PENDING || s.getStatus() == StopStatus.ARRIVED)
                 .findFirst().orElseThrow(() -> new IllegalStateException("No remaining stops"));
         if (!Objects.equals(next.getId(), stopId)) {
-            throw new IllegalStateException("Only the next stop may be updated");
+            throw new com.cabride.ride_service.Exception.RideConflictException("Only the next stop may be updated");
         }
         RideBooking activeBooking = rideBookingRepository.findById(stop.getBookingId())
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
@@ -170,7 +170,7 @@ public class RideStopServiceImpl implements RideStopService {
             RideStop pickup = rideStopRepository.findByBookingIdAndStopType(stop.getBookingId(), StopType.PICKUP)
                     .orElseThrow(() -> new IllegalStateException("Pickup stop missing"));
             if (pickup.getStatus() != StopStatus.COMPLETED) {
-                throw new IllegalStateException("Pickup must be completed before drop-off");
+                throw new com.cabride.ride_service.Exception.RideConflictException("Pickup must be completed before drop-off");
             }
         }
         if (status == StopStatus.COMPLETED) {

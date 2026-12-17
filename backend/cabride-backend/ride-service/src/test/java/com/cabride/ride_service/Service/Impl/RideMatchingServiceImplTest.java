@@ -45,6 +45,9 @@ class RideMatchingServiceImplTest {
     @Mock
     private com.cabride.ride_service.Service.RouteInsertionService routeInsertionService;
 
+    @Mock
+    private com.cabride.ride_service.Repository.RouteChangeProposalRepository proposalRepository;
+
     @InjectMocks
     private RideMatchingServiceImpl rideMatchingService;
 
@@ -53,6 +56,9 @@ class RideMatchingServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        org.springframework.test.util.ReflectionTestUtils.setField(rideMatchingService, "ongoingActivationEnabled", true);
+        lenient().when(routeInsertionService.evaluateInsertion(any())).thenReturn(
+                new com.cabride.ride_service.Dto.Response.RouteInsertionResult(true, "ok", 0, 0, List.of(), 0, 1));
         requestId = UUID.randomUUID();
         passengerId = UUID.randomUUID();
     }
@@ -65,6 +71,7 @@ class RideMatchingServiceImplTest {
         request.setId(requestId);
         request.setPassengerId(passengerId);
         request.setStatus(RideRequestStatus.REQUESTED);
+        request.setRideType(RideType.SHARED);
 
         request.setPickupLat(26.4499);
         request.setPickupLon(80.3319);
@@ -444,9 +451,28 @@ class RideMatchingServiceImplTest {
         mockValidRequest(request, List.of(accepted));
         when(rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS))
                 .thenReturn(List.of(live));
-        when(routeInsertionService.evaluateInsertion(any())).thenReturn(
+        when(routeInsertionService.evaluateInsertion(argThat(r -> r != null && r.getRideId().equals(live.getId())))).thenReturn(
                 new com.cabride.ride_service.Dto.Response.RouteInsertionResult(false, "Fresh live route context is required", 0, 0, List.of(), -1, -1));
         assertEquals(List.of(accepted.getId()), rideMatchingService.findMatchingRides(new MatchRideRequest(requestId))
                 .stream().map(MatchRideResponse::getRideId).toList());
+    }
+    @Test
+    void acceptedMatchingExcludesInfeasibleRoutes() {
+        Ride accepted = createRide(UUID.randomUUID());
+        mockValidRequest(createRideRequest(), List.of(accepted));
+        when(routeInsertionService.evaluateInsertion(any())).thenReturn(null);
+        assertTrue(rideMatchingService.findMatchingRides(new MatchRideRequest(requestId)).isEmpty());
+    }
+
+    @Test
+    void liveMatchingExcludesPendingProposals() {
+        Ride live = createRide(UUID.randomUUID());
+        live.setStatus(RideStatus.IN_PROGRESS);
+        mockValidRequest(createRideRequest(), List.of());
+        when(rideRepository.findByRideTypeAndStatus(RideType.SHARED, RideStatus.IN_PROGRESS)).thenReturn(List.of(live));
+        when(proposalRepository.findByRideIdAndStatusIn(eq(live.getId()), anyList())).thenReturn(List.of(
+                new com.cabride.ride_service.Entity.RouteChangeProposal()));
+        assertTrue(rideMatchingService.findMatchingRides(new MatchRideRequest(requestId)).isEmpty());
+        verify(routeInsertionService, never()).evaluateInsertion(any());
     }
 }

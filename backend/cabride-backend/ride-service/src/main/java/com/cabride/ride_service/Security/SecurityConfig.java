@@ -34,7 +34,7 @@ public class SecurityConfig {
                                 "/actuator/info",
                                 "/ws"
                         ).permitAll()
-                        .anyRequest().authenticated()
+                        .anyRequest().hasAnyRole("CUSTOMER", "DRIVER")
                 )
 
                 .addFilterBefore(

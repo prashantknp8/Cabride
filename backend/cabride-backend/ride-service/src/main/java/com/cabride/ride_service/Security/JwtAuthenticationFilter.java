@@ -12,72 +12,37 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
-
     private final JwtService jwtService;
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
-
-        String authHeader= request.getHeader("Authorization");
-
-        if(authHeader== null || !authHeader.startsWith("Bearer ")){
-            filterChain.doFilter(request,response);
-            return;
-        }
-        System.out.println(">>> JWT FILTER: " + request.getMethod()
-                + " " + request.getRequestURI());
-
-        System.out.println(">>> AUTH HEADER PRESENT: "
-                + (authHeader != null && authHeader.startsWith("Bearer ")));
-
-        String token= authHeader.substring(7);
-
-        try{
-            System.out.println(">>> TOKEN VALID: "
-                    + jwtService.isTokenValid(token));
-
-
-            if(jwtService.isTokenValid(token)){
-                UUID userId=jwtService.extractUserId(token);
-                String role=jwtService.extractRole(token);
-
-                System.out.println(">>> EXTRACTED ROLE: " + role);
-                System.out.println(">>> GRANTED AUTHORITY: ROLE_" + role);
-
-                UsernamePasswordAuthenticationToken authentication=
-                        new UsernamePasswordAuthenticationToken(
-                                userId,
-                                null,
-                                List.of(
-                                        new SimpleGrantedAuthority(
-                                                "ROLE_" + role
-                                        )
-                                )
-                        );
-
-                SecurityContextHolder
-                        .getContext().setAuthentication(authentication);
-                System.out.println(">>> AUTHENTICATED: "
-                        + authentication.isAuthenticated());
-
-                System.out.println(">>> AUTHORITIES: "
-                        + authentication.getAuthorities());
-
-
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+            throws ServletException, IOException {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            try {
+                var claims = jwtService.extractAllClaims(header.substring(7));
+                UUID userId = UUID.fromString(claims.get("userId", String.class));
+                String role = claims.get("role", String.class);
+                if (("CUSTOMER".equals(role) || "DRIVER".equals(role))
+                        && claims.getExpiration() != null
+                        && claims.getExpiration().toInstant().isAfter(Instant.now())) {
+                    var authentication = new UsernamePasswordAuthenticationToken(userId, null,
+                            List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                } else {
+                    SecurityContextHolder.clearContext();
+                }
+            } catch (RuntimeException ex) {
+                SecurityContextHolder.clearContext();
             }
-
         }
-        catch(Exception ex){
-            // Invalid token -> request remains unauthenticated
-            ex.printStackTrace();
-        }
-        filterChain.doFilter(request,response);
-
+        filterChain.doFilter(request, response);
     }
 }

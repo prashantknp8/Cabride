@@ -52,7 +52,7 @@ public class PassengerFareService {
     }
 
     public List<Preview> preview(Ride ride, RouteChangeProposal proposal, UUID passengerId) {
-        if (!ride.getId().equals(proposal.getRideId()) || (ride.getStatus()!=RideStatus.ACCEPTED && ride.getStatus()!=RideStatus.IN_PROGRESS) || proposal.getStatus()!=RouteChangeProposalStatus.PENDING || !Objects.equals(ride.getRouteVersion(),proposal.getBaseRouteVersion()) || !proposal.getExpiresAt().isAfter(java.time.LocalDateTime.now())) throw new IllegalStateException("Proposal is not eligible for a fare preview");
+        if (!ride.getId().equals(proposal.getRideId()) || (ride.getStatus()!=RideStatus.ACCEPTED && ride.getStatus()!=RideStatus.IN_PROGRESS) || proposal.getStatus()!=RouteChangeProposalStatus.PENDING || !Objects.equals(ride.getRouteVersion(),proposal.getBaseRouteVersion()) || !proposal.getExpiresAt().isAfter(java.time.LocalDateTime.now())) throw new com.cabride.ride_service.Exception.RideConflictException("Proposal is not eligible for a fare preview");
         var current=ride.getStatus()==RideStatus.ACCEPTED ? quote(currentStops(ride)).bookingFares() : ledgerTotals(ride);
         List<RideStop> proposed=proposalStops.findByProposalIdOrderBySequenceAsc(proposal.getId()).stream().map(s -> {
             RideStop stop=new RideStop();
