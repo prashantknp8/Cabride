@@ -40,8 +40,8 @@ public class JwtService {
     public boolean isTokenValid(String token) {
 
         try {
-            extractAllClaims(token);
-            return true;
+            var claims = extractAllClaims(token);
+            return claims.getExpiration() != null && claims.getExpiration().after(new java.util.Date());
         } catch (Exception e) {
             return false;
         }

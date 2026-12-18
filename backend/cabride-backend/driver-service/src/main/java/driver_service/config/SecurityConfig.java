@@ -33,8 +33,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health")
                         .permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/internal/admin/**").denyAll()
                         .anyRequest()
-                        .authenticated()
+                        .hasAnyRole("CUSTOMER", "DRIVER")
                 )
 
                 .addFilterBefore(

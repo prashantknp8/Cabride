@@ -34,6 +34,8 @@ public class SecurityConfig {
                                 "/actuator/info",
                                 "/ws"
                         ).permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/internal/admin/**").denyAll()
                         .anyRequest().hasAnyRole("CUSTOMER", "DRIVER")
                 )
 

@@ -37,7 +37,9 @@ public class SecurityConfig {
                                 "/actuator/health"
                         ).permitAll()
 
-                        .anyRequest().authenticated()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/internal/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/internal/admin/**").denyAll()
+                        .anyRequest().hasAnyRole("CUSTOMER", "DRIVER")
                 )
 
                 .addFilterBefore(

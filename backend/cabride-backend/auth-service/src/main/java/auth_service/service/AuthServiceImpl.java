@@ -30,6 +30,10 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public UserResponse register(RegisterRequest request) {
 
+        if (request.getRole() != auth_service.enums.Role.CUSTOMER && request.getRole() != auth_service.enums.Role.DRIVER) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN, "Public registration is limited to customers and drivers");
+        }
+
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new ResourceAlreadyExistsException("Email already exists.");
         }

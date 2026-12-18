@@ -8,7 +8,7 @@ export function LiveProvider({children}){
  const client=useRef(null), seen=useRef(new Set());
  const [status,setStatus]=useState("offline"),[connected,setConnected]=useState(false),[revision,setRevision]=useState(0),[notice,setNotice]=useState(''),[locations,setLocations]=useState({}),[events,setEvents]=useState([]);
  useEffect(()=>{
-  setConnected(false);setNotice('');setEvents([]);setLocations({});seen.current.clear();setStatus('offline');if(!token)return;
+  setConnected(false);setNotice('');setEvents([]);setLocations({});seen.current.clear();setStatus('offline');if(!token||user?.role==='ADMIN')return;
   const expired=()=>Date.now()>=exp*1000;
   const logout=()=>window.dispatchEvent(new Event('cabsync:logout'));
   if(expired()){logout();return;}
@@ -25,7 +25,7 @@ export function LiveProvider({children}){
   const online=()=>{if(active&&!expired()&&!c.connected)setStatus("reconnecting");};
   window.addEventListener("offline",offline);window.addEventListener("online",online);c.activate();
   return()=>{active=false;window.removeEventListener("offline",offline);window.removeEventListener("online",online);client.current=null;void c.deactivate();};
- },[token,exp]);
+ },[token,exp,user?.role]);
  function publish(rideId,p){const c=client.current;if(!c?.connected||Date.now()>=exp*1000||!navigator.onLine)return false;try{c.publish({destination:`/app/rides/${rideId}/location`,body:JSON.stringify(p)});return true;}catch{return false;}}
  return <Context.Provider value={{status,connected,revision,notice,events,locations,publish}}>{children}</Context.Provider>;
 }

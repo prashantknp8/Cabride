@@ -30,7 +30,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 var claims = jwtService.extractAllClaims(header.substring(7));
                 UUID userId = UUID.fromString(claims.get("userId", String.class));
                 String role = claims.get("role", String.class);
-                if (("CUSTOMER".equals(role) || "DRIVER".equals(role))
+                if (("CUSTOMER".equals(role) || "DRIVER".equals(role) || ("ADMIN".equals(role) && request.getServletPath().startsWith("/internal/admin/")))
                         && claims.getExpiration() != null
                         && claims.getExpiration().toInstant().isAfter(Instant.now())) {
                     var authentication = new UsernamePasswordAuthenticationToken(userId, null,
