@@ -40,13 +40,15 @@
 	</properties>
 
 	<modules>
-<!--		<module>common-lib</module>-->
+		<!-- <module>common-lib</module> -->
+
 		<module>service-registry</module>
 		<module>api-gateway</module>
 		<module>auth-service</module>
 		<module>user-service</module>
 		<module>driver-service</module>
 		<module>ride-service</module>
+		<module>admin-service</module>
 
 	</modules>
 

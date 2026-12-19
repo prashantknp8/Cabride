@@ -1,0 +1,11 @@
+.git
+.gitignore
+.idea
+**/.idea
+**/target
+**/*.iml
+**/*.log
+**/.env
+**/.env.*
+**/*.zip
+**/.DS_Store
