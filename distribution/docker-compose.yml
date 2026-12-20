@@ -1,0 +1,348 @@
+name: cabsync-distribution
+
+services:
+
+  # ==========================================
+  # Infrastructure — MySQL
+  # ==========================================
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysql --protocol=TCP -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" -e "USE auth_db; USE user_db; USE driver_db; USE ride_db;"'
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Infrastructure — Redis
+  # ==========================================
+
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Infrastructure — RabbitMQ
+  # ==========================================
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Service Registry
+  # ==========================================
+
+  service-registry:
+    image: prashantsharmaknp8/cabsync-service-registry:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8761
+      EUREKA_HOSTNAME: service-registry
+
+    ports:
+      - "127.0.0.1:8761:8761"
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Auth Service
+  # ==========================================
+
+  auth-service:
+    image: prashantsharmaknp8/cabsync-auth-service:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8081
+
+      DB_URL: jdbc:mysql://mysql:3306/auth_db
+      DB_USERNAME: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-admin}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      CABRIDE_ADMIN_EMAIL: ${CABRIDE_ADMIN_EMAIL:-}
+      CABRIDE_ADMIN_PASSWORD: ${CABRIDE_ADMIN_PASSWORD:-}
+
+      SHOW_SQL: "false"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # User Service
+  # ==========================================
+
+  user-service:
+    image: prashantsharmaknp8/cabsync-user-service:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8082
+
+      DB_URL: jdbc:mysql://mysql:3306/user_db
+      DB_USERNAME: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET}
+
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-admin}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      SHOW_SQL: "false"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Driver Service
+  # ==========================================
+
+  driver-service:
+    image: prashantsharmaknp8/cabsync-driver-service:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8083
+
+      DB_URL: jdbc:mysql://mysql:3306/driver_db
+      DB_USERNAME: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET}
+
+      SHOW_SQL: "false"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Ride Service
+  # ==========================================
+
+  ride-service:
+    image: prashantsharmaknp8/cabsync-ride-service:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8084
+
+      DB_URL: jdbc:mysql://mysql:3306/ride_db
+      DB_USERNAME: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET}
+
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      OSRM_BASE_URL: https://router.project-osrm.org
+
+      ROUTE_CONSENT_ONGOING_ACTIVATION_ENABLED: "true"
+
+      WEBSOCKET_ALLOWED_ORIGINS: "http://localhost:3000,http://localhost:5173"
+
+      SHOW_SQL: "false"
+
+      WEB_CLIENT_LOG_LEVEL: INFO
+      WEBFLUX_LOG_LEVEL: INFO
+      CABRIDE_LOG_LEVEL: INFO
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      service-registry:
+        condition: service_started
+      driver-service:
+        condition: service_started
+      user-service:
+        condition: service_started
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Admin Service
+  # ==========================================
+
+  admin-service:
+    image: prashantsharmaknp8/cabsync-admin-service:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8085
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET}
+
+    depends_on:
+      service-registry:
+        condition: service_started
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # API Gateway
+  # ==========================================
+
+  api-gateway:
+    image: prashantsharmaknp8/cabsync-api-gateway:latest
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8080
+
+      EUREKA_URL: http://service-registry:8761/eureka/
+
+      CORS_ALLOWED_ORIGINS: "http://localhost:3000,http://localhost:5173"
+
+    ports:
+      - "127.0.0.1:8080:8080"
+
+    depends_on:
+      - service-registry
+      - auth-service
+      - user-service
+      - driver-service
+      - ride-service
+      - admin-service
+
+    networks:
+      - cabride-network
+
+
+  # ==========================================
+  # Frontend
+  # ==========================================
+
+  frontend:
+    image: prashantsharmaknp8/cabsync-frontend:latest
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:3000:80"
+
+    depends_on:
+      - api-gateway
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - cabride-network
+
+
+# ==========================================
+# Persistent Storage
+# ==========================================
+
+volumes:
+  mysql_data:
+  rabbitmq_data:
+
+
+# ==========================================
+# Internal Network
+# ==========================================
+
+networks:
+  cabride-network:
+    driver: bridge
